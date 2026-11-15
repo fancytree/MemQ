@@ -58,3 +58,9 @@
 
 2026-11-15：Claude 的[自定义连接器说明](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)列出个人账户的 Customize → Connectors → Add custom connector 路径，并支持自动注册 OAuth 客户端。远程连接由 Claude 的云端发起，服务必须可从公网访问；本机地址不能作为真实客户端测试地址。该信息来自官方文档，尚未验证当前账户能否完成连接。测试时应使用独立示例账户、明确选择自动注册并在结束后移除临时连接器，不得接入真实 MemQ 数据。
 
+同日实际客户端测试：另建本地隔离 Supabase、示例账号、测试 broker、临时 HTTPS 隧道和授权页，Claude 使用 DCR 完成发现、PKCE 授权及登录，调用工具读取空课程、创建一门中文课程及一张卡片和三道练习题，再编辑课程和卡片、分别删除卡片及课程。独立数据库核对到两道选择题分别存有 6 和 5 个中文选项；删除后 Claude 再次读取为空。每次工具调用由测试人员单次允许，临时连接器随后断开并移除，测试服务和独立数据库停止，真实数据未接入。测试使用临时反向代理及最终一致性测试开关，不证明正式环境可安全启用，也未验证多区域撤销、Claude CIMD、ChatGPT 或 Gemini。
+
+测试发现：编辑卡片后旧题被标记过期，但 Claude 认为内容仍正确便没有重存；这些题仍会被练习界面排除。工具描述已在本地明确提示旧题不可用以及需要保存到当前版本；该提示调整尚未重新通过真实客户端测试，不能视为完整的自动修复。
+
+Gemini 客户端条件（2026-11-15）：[Gemini Apps 官方说明](https://support.google.com/gemini/answer/17209137?hl=en-45)目前要求个人 Google 账号、年满 18 岁、位于美国、开启 Gemini 活动记录，并仅支持英文界面；自定义 MCP 在网页端添加后才能在网页或手机端使用。具体账号是否具备入口尚未验证。Gemini Enterprise 是另一种产品，其 OAuth 注册与 Streamable HTTP 配置要求不同，不能把企业文档当成个人 Gemini 测试通过的证据。
+

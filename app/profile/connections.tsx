@@ -14,7 +14,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-type Connection = { id: string; name: string; createdAt: number };
+type Connection = { id: string; name: string; createdAt: number; status?: 'active' | 'pending' | 'refreshing' | 'reconnect' };
 
 async function brokerRequest(path: string, method = 'GET') {
   if (!brokerBaseUrl) throw new Error('Broker is not configured');
@@ -45,7 +45,7 @@ export default function ConnectionsScreen() {
     // No broker means this build cannot list anything — which is not a failure to
     // retry, so it does not get the error that asks people to try again.
     if (!brokerBaseUrl) { setLoading(false); setError(null); setGrants([]); return; }
-    setLoading(true); setError(null); setGrants([]);
+    setLoading(true); setError(null);
     try {
       const connections: Connection[] = [];
       let cursor: string | null = null;
@@ -59,7 +59,7 @@ export default function ConnectionsScreen() {
         if (pages >= 20 && cursor) throw new Error('Too many connected apps');
       } while (cursor);
       if (sequence === loadSequence.current) setGrants(connections);
-    } catch { if (sequence === loadSequence.current) setError('Couldn’t load connected apps. Please try again.'); }
+    } catch { if (sequence === loadSequence.current) { setGrants([]); setError('Couldn’t load connected apps. Please try again.'); } }
     finally { if (sequence === loadSequence.current) setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => {
@@ -71,6 +71,9 @@ export default function ConnectionsScreen() {
     setRevoking(true); setError(null);
     try {
       await brokerRequest(`/connections/${encodeURIComponent(selected.id)}`, 'DELETE');
+      // Ignore a list response that began before the successful disconnect.
+      loadSequence.current += 1;
+      setLoading(false);
       setGrants((current) => current.filter((grant) => grant.id !== selected.id));
       setSelected(null);
     } catch { setSelected(null); setError('Couldn’t disconnect this app. Please try again.'); }
@@ -92,7 +95,7 @@ export default function ConnectionsScreen() {
       </Pressable>
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {loading ? <ActivityIndicator color={homeColors.primary} style={styles.loading} /> : error && grants.length === 0 ? <View style={styles.empty}><MascotState kind="error" width={148} /><Pressable accessibilityRole="button" onPress={load} style={[styles.retry, styles.retryCentered]}><Text style={styles.retryText}>Try again</Text></Pressable></View> : grants.length === 0 ? <View style={styles.empty}><MascotState kind="empty" width={148} /><Text style={styles.emptyTitle}>{brokerBaseUrl ? 'No connected apps' : 'Not available yet'}</Text><Text style={styles.emptyText}>{brokerBaseUrl ? 'Apps you authorize will appear here.' : 'Connecting isn’t switched on in this build. The steps above are what it will look like.'}</Text></View> : grants.map((grant) => <View key={grant.id} style={styles.card}>
-        <View style={styles.cardTop}><View style={styles.icon}><Feather name="link" size={20} color={homeColors.deep} /></View><View style={styles.copy}><Text style={styles.name}>{grant.name || 'Connected app'}</Text><Text style={styles.meta}>Connected {new Date(grant.createdAt * 1000).toLocaleDateString()}</Text></View></View>
+        <View style={styles.cardTop}><View style={styles.icon}><Feather name="link" size={20} color={homeColors.deep} /></View><View style={styles.copy}><Text style={styles.name}>{grant.name || 'Connected app'}</Text><Text style={styles.meta}>{grant.status === 'pending' ? 'Waiting for approval' : grant.status === 'refreshing' ? 'Refreshing connection' : grant.status === 'reconnect' ? 'Reconnect to continue' : `Connected ${new Date(grant.createdAt * 1000).toLocaleDateString()}`}</Text></View></View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${grant.name || 'connected app'}`} onPress={() => setSelected(grant)} style={styles.disconnect}><Text style={styles.disconnectText}>Disconnect</Text></Pressable>
       </View>)}
     </ScrollView>

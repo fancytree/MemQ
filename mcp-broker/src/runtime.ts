@@ -12,6 +12,8 @@ export function validateBrokerRuntime(
     const upstream = new URL(config.SUPABASE_URL);
     const localOrigin = origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname);
     const localUpstream = upstream.protocol === 'http:' && ['localhost', '127.0.0.1', 'kong'].includes(upstream.hostname);
+    // A local development broker must never attach to a hosted user database.
+    if (localOrigin && !localUpstream) return null;
     // The current provider relies on eventually consistent KV. Remote operation
     // requires an explicit test-only acknowledgement until revocation and refresh
     // are backed by a verified strongly consistent design.

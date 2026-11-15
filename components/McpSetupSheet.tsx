@@ -65,11 +65,11 @@ const CLIENTS: Client[] = [
   {
     name: 'Claude',
     mark: 'claude',
-    where: 'Settings › Connectors',
+    where: 'Customize › Connectors',
     steps: [
       {
-        title: 'Settings › Connectors',
-        body: `Choose Add custom connector and give it ${address}.`,
+        title: 'Customize › Connectors',
+        body: `Choose Add, then Custom › Web, and give it ${address}. If asked for an OAuth client, choose Register automatically.`,
       },
     ],
     note: 'Claude reaches the server from its own machines rather than from your phone, so the address has to be one the public internet can reach.',
@@ -77,18 +77,30 @@ const CLIENTS: Client[] = [
   {
     name: 'ChatGPT',
     mark: 'openai',
-    where: 'Settings › Apps & Connectors',
+    where: 'Plugins',
     steps: [
       {
-        title: 'Turn on Developer mode first',
-        body: 'Settings › Apps & Connectors › Advanced. Without it the next step is not there to find.',
-      },
-      {
-        title: 'Apps & Connectors › Create',
-        body: `Give it ${address}.`,
+        title: 'Plugins › Add custom MCP server',
+        body: `Choose the plus button, add a custom MCP server and enter ${address}.`,
       },
     ],
-    note: 'Not every plan may add its own connector, and on a work account an admin may have to allow it first. If Developer mode is missing, that is usually why.',
+    note: 'Availability depends on your plan and workspace permissions. An admin may need to create or approve the connection. MemQ has not yet been verified with ChatGPT.',
+  },
+  {
+    name: 'Gemini',
+    mark: 'gemini',
+    where: 'Connected Apps on the web',
+    steps: [
+      {
+        title: 'Open Gemini on the web',
+        body: 'In Gemini, open Settings, then Connected Apps. If needed, open Personal Intelligence first.',
+      },
+      {
+        title: 'Add a custom app',
+        body: `Under Custom apps, choose Add a custom app and enter ${address}.`,
+      },
+    ],
+    note: 'Google currently limits custom apps to eligible personal accounts in the US, with English and Keep Activity enabled. MemQ has not yet been verified with Gemini.',
   },
   {
     name: 'Cursor, VS Code and others',

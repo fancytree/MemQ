@@ -40,4 +40,6 @@ test('allows explicitly enabled localhost only with a localhost upstream',()=>{
  const local={...good,BROKER_TEST_ONLY_ALLOW_EVENTUAL_CONSISTENCY:undefined,BROKER_ORIGIN:'http://127.0.0.1:8787',SUPABASE_URL:'http://127.0.0.1:55421'};
  assert.equal(validateBrokerRuntime(local,'http://127.0.0.1:8787/mcp'),'http://127.0.0.1:8787');
  assert.equal(validateBrokerRuntime(local,'http://localhost:8787/mcp'),null);
+ assert.equal(validateBrokerRuntime({...local,SUPABASE_URL:'https://project.supabase.co'},'http://127.0.0.1:8787/mcp'),null);
+ assert.equal(validateBrokerRuntime({...local,SUPABASE_URL:'https://project.supabase.co',BROKER_TEST_ONLY_ALLOW_EVENTUAL_CONSISTENCY:'true'},'http://127.0.0.1:8787/mcp'),null);
 });
