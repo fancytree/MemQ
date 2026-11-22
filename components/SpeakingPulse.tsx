@@ -7,7 +7,7 @@
  * holds a steady ring for as long as it speaks.
  */
 
-import { Icon } from '@/components/ui/Icon';
+import { Icon, drawnSize } from '@/components/ui/Icon';
 import { dismissSoundHint, onSoundHint, watchVolumeWhileHinting } from '@/lib/speech';
 import { colors, radius, space } from '@/theme';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -281,9 +281,15 @@ export function SpeakingGlyph({ size, color, active }: {
     return () => { loop.stop(); wave.setValue(0); };
   }, [active, animate, wave]);
 
+  // Drawn at the size the set would draw its speaker at, not at the size asked
+  // for: Solar's cone is short, the icon component corrects for that, and this
+  // is the same cone (components/ui/Icon). `size` stays the box it sits in, so
+  // a row of marks still lines up on a single rhythm.
+  const drawn = drawnSize('volumeOn', size);
+  const inset = (size - drawn) / 2;
   // Everything is measured against the glyph's own box, so the motion is the
   // same gesture at sixteen points as at thirty.
-  const unit = size / VOLUME_BOX;
+  const unit = drawn / VOLUME_BOX;
   const still = !active || !animate;
 
   /** One wave's turn: it arrives out of the cone, holds, and is gone.
@@ -313,9 +319,9 @@ export function SpeakingGlyph({ size, color, active }: {
     };
   };
 
-  const layer = { position: 'absolute' as const, top: 0, left: 0 };
+  const layer = { position: 'absolute' as const, top: inset, left: inset };
   const sheet = (child: ReactNode) => (
-    <Svg width={size} height={size} viewBox={`0 0 ${VOLUME_BOX} ${VOLUME_BOX}`}>{child}</Svg>
+    <Svg width={drawn} height={drawn} viewBox={`0 0 ${VOLUME_BOX} ${VOLUME_BOX}`}>{child}</Svg>
   );
   const arc = (d: string) => sheet(
     <Path d={d} fill="none" stroke={color} strokeWidth={WAVE_WEIGHT} strokeLinecap="round" />,

@@ -18,6 +18,7 @@ import { CardDrafts } from '@/components/chat/CardDrafts';
 import { LessonTarget } from '@/components/chat/LessonTarget';
 import { ChatShell } from '@/components/chat/ChatShell';
 import { EdBase } from '@/components/EdBase';
+import type { Starter } from '@/components/chat/Starters';
 import { ChatTopBar } from '@/components/chat/ChatTopBar';
 import { clearConversation } from '@/lib/chatClient';
 import { dialog } from '@/lib/dialog';
@@ -30,10 +31,10 @@ import { useState } from 'react';
  * lessons already there (they arrive with every message, so it needs no tool at
  * all). Nothing here asks for something this line cannot do, which is the only
  * rule these have to follow. */
-const STARTERS = [
-  'Teach me 10 phrases for ordering food',
-  'Explain how spaced repetition works',
-  'What am I already learning?',
+const STARTERS: Starter[] = [
+  { text: 'Teach me 10 phrases for ordering food', icon: 'globe' },
+  { text: 'Explain how spaced repetition works', icon: 'clock' },
+  { text: 'What am I already learning?', icon: 'library' },
 ];
 
 export default function CreateChatScreen() {
@@ -56,7 +57,7 @@ export default function CreateChatScreen() {
   };
 
   return (
-    <EdBase scroll={false} bottomInset={0}>
+    <EdBase scroll={false} bottomInset={0} edgeBottom>
       <Stack.Screen options={{ headerShown: false }} />
       <ChatTopBar title="Learn something" onClose={() => safeBack('/(tabs)')}
         started={started} onClear={() => void clear()} />

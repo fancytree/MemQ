@@ -8,6 +8,11 @@ interface EdBaseProps {
   style?: StyleProp<ViewStyle>;
   /** Bottom inset to clear the tab bar — defaults to 70 when rendered inside (tabs). */
   bottomInset?: number;
+  /** The screen reaches the bottom edge and keeps the home indicator clear itself.
+   *  For a screen whose last thing is a surface of its own — the chat's composer —
+   *  where padding here would show the page's ground below it as a strip, and the
+   *  panel would stop short of the edge instead of being part of it. */
+  edgeBottom?: boolean;
   scroll?: boolean;
 }
 
@@ -15,10 +20,10 @@ interface EdBaseProps {
  * Editorial base surface. White canvas, scroll by default,
  * with bottom padding so the tab bar's elevated FAB doesn't cover content.
  */
-export function EdBase({ children, style, bottomInset = 70, scroll = true }: EdBaseProps) {
+export function EdBase({ children, style, bottomInset = 70, edgeBottom = false, scroll = true }: EdBaseProps) {
   const insets = useSafeAreaInsets();
   const topInset = insets.top;
-  const safeBottom = Math.max(bottomInset, insets.bottom);
+  const safeBottom = edgeBottom ? 0 : Math.max(bottomInset, insets.bottom);
 
   if (!scroll) {
     return (

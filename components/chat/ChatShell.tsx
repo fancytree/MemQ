@@ -15,7 +15,7 @@
 import { AnchoredMenu, MenuLayer, type MenuAction } from '@/components/ui/AnchoredMenu';
 import { PhotoSheet, type PickedPhoto } from '@/components/chat/PhotoSheet';
 import { AnswerActions } from '@/components/chat/AnswerActions';
-import { Starters } from '@/components/chat/Starters';
+import { Starters, type Starter } from '@/components/chat/Starters';
 import { Icon } from '@/components/ui/Icon';
 import { IconButton } from '@/components/ui/IconButton';
 import { ATTACH_MAX, attachFile, AttachError, type Attached } from '@/lib/chatAttach';
@@ -27,10 +27,11 @@ import { useSubscription } from '@/context/SubscriptionContext';
 import { dialog } from '@/lib/dialog';
 import { useCredits } from '@/lib/useCredits';
 import { supabase } from '@/lib/supabase';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, componentTokens, fonts, radius, space, type } from '@/theme';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ActivityIndicator, Animated, Easing, Image, KeyboardAvoidingView, Platform,
+  ActivityIndicator, Animated, Easing, Image, Keyboard, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 
@@ -153,7 +154,7 @@ export type ChatShellProps = {
   /** A few things to say, offered under the opening while the conversation is
    *  empty. Each screen writes its own: what is worth suggesting depends on what
    *  that line's tools can actually do. */
-  starters?: string[];
+  starters?: Starter[];
   /** Told when the conversation starts and when it is empty again, so the screen
    *  around it knows whether there is anything to clear. */
   onStarted?: (started: boolean) => void;
@@ -286,6 +287,18 @@ export function ChatShell({
   mode, context, renderComponent, source, placeholder, opening, starters, onStarted,
   kept = !source, fresh = false,
 }: ChatShellProps) {
+  const insets = useSafeAreaInsets();
+  /* The home indicator's room belongs under the composer only while there is a
+   * home indicator to clear. With the keyboard up the keyboard is the bottom of
+   * the screen, and that room became a band of panel between the box and the
+   * keys. */
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const up = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardUp(true));
+    const down = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardUp(false));
+    return () => { up.remove(); down.remove(); };
+  }, []);
   const { isPro, showPaywall } = useSubscription();
   /** The month's AI credits (lib/aiCredits.ts): a message here costs one. */
   const { credits, refresh: refreshCredits, spend } = useCredits();
@@ -328,6 +341,21 @@ export function ChatShell({
   const tray = useRef<ScrollView>(null);
   /** The box itself, so a starter can hand it the words and the caret. */
   const input = useRef<TextInput>(null);
+  /* An empty conversation opens with the keyboard up: there is nothing to read
+   * yet and the only thing to do is say something, so the box is already waiting.
+   * One that has something in it opens quietly — it is there to be read first,
+   * and a keyboard would cover half of what there is to read. Once per visit,
+   * after the kept conversation has been looked for; before that we do not yet
+   * know whether there is anything in it. */
+  const greeted = useRef(false);
+  useEffect(() => {
+    if (greeted.current || restoring) return;
+    greeted.current = true;
+    if (turns.length > 0) return;
+    // On the next frame: asking for focus in the same tick as the first render
+    // puts it in front of that render, and the box comes back without it.
+    requestAnimationFrame(() => input.current?.focus());
+  }, [restoring, turns.length]);
   /** Which turn came with which files, so the conversation still shows what a
    *  question was asked about after the thumbnails have gone. */
   const askedWith = useRef<Record<number, Attached[]>>({});
@@ -802,7 +830,11 @@ export function ChatShell({
           for it to matter. Silent before that: a count over every message is a
           meter running, and this is a conversation. */}
       <CreditsLine credits={credits} onUpgrade={() => void showPaywall()} style={styles.credits} />
-      <View style={styles.bar}>
+      {/* The composer runs to the bottom edge of the screen and keeps the home
+          indicator clear from inside: padded from outside, its panel stopped short
+          and a strip of the page's ground showed under it, which read as the bar
+          floating rather than as the foot of the screen. */}
+      <View style={[styles.bar, { paddingBottom: space[4] + (keyboardUp ? 0 : insets.bottom) }]}>
         {/* One box holding everything: what is riding on this message sits above
             what is being typed, and the row of buttons sits on the bottom edge, so
             the box grows upward and they stay put. */}
@@ -1048,7 +1080,8 @@ const styles = StyleSheet.create({
   },
   downPressed: { opacity: 0.7 },
   bar: {
-    padding: space[4],
+    paddingHorizontal: space[4],
+    paddingTop: space[4],
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.line,
     backgroundColor: colors.surf,

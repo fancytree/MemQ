@@ -15,6 +15,7 @@
 
 import { ChatShell } from '@/components/chat/ChatShell';
 import { EdBase } from '@/components/EdBase';
+import type { Starter } from '@/components/chat/Starters';
 import { ChatTopBar } from '@/components/chat/ChatTopBar';
 import { StartPractice } from '@/components/chat/StartPractice';
 import { clearConversation } from '@/lib/chatClient';
@@ -30,15 +31,15 @@ import { useState } from 'react';
  * round — so one of the general ones is a way into practice, which is the thing
  * this line ends in. It still cannot say how the week went or count what is due
  * (no progress tools yet, spec §16.2(d)), so nothing here asks for that. */
-const ABOUT_THIS = [
-  'Explain this again, simply',
-  'Why was my answer wrong?',
-  'Give me a way to remember this',
+const ABOUT_THIS: Starter[] = [
+  { text: 'Explain this again, simply', icon: 'info' },
+  { text: 'Why was my answer wrong?', icon: 'chatQuery' },
+  { text: 'Give me a way to remember this', icon: 'sparkle' },
 ];
-const IN_GENERAL = [
-  'Quiz me on what is due today',
-  'Why do I forget things soon after learning them?',
-  'How do I remember vocabulary better?',
+const IN_GENERAL: Starter[] = [
+  { text: 'Quiz me on what is due today', icon: 'today' },
+  { text: 'Why do I forget things soon after learning them?', icon: 'clock' },
+  { text: 'How do I remember vocabulary better?', icon: 'book' },
 ];
 
 export default function PracticeChatScreen() {
@@ -61,7 +62,7 @@ export default function PracticeChatScreen() {
   };
 
   return (
-    <EdBase scroll={false} bottomInset={0}>
+    <EdBase scroll={false} bottomInset={0} edgeBottom>
       <Stack.Screen options={{ headerShown: false }} />
       <ChatTopBar title="Ask a question" onClose={() => safeBack('/(tabs)')}
         started={started} onClear={() => void clear()} />

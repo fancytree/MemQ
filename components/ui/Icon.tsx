@@ -26,6 +26,14 @@ const OPTICAL: Partial<Record<IconName, number>> = {
   // Solar's figure is a small head on a low body, and reads a size down from the
   // rest at the same box.
   user: 1.1,
+  // Solar's speaker is drawn wide and short — two thirds of the box tall where
+  // most of the set fills five sixths of it — so beside them it looks a size
+  // down even though it is the widest of the three.
+  volumeOn: 1.12,
+  // Two filled sheets with no counter between them: half this box is ink, where
+  // a speaker or a stack is a third. Mass reads as size, so the one that weighs
+  // the most is drawn the smallest.
+  copy: 0.92,
   // Material Symbols' marks are drawn to the edge of their artboard where Solar's
   // bodies keep a margin, so a tick or a cross next to a filled shape comes out
   // looking the larger of the two.
@@ -39,13 +47,22 @@ const OPTICAL: Partial<Record<IconName, number>> = {
   history: 0.92,
 };
 
+/** The size a glyph is really drawn at, once its artboard is allowed for.
+ *
+ *  Exported because the speaking mark (components/SpeakingPulse) draws the
+ *  speaker itself rather than through this component, and a correction only
+ *  half the app applies is a second set again. */
+export function drawnSize(name: IconName, size: number): number {
+  return Math.round(size * (OPTICAL[name] ?? 1));
+}
+
 export function Icon({ name, color, size = 24 }: {
   name: IconName;
   color: string;
   size?: number;
 }) {
   const { box, body } = ICON_ART[name];
-  const drawn = Math.round(size * (OPTICAL[name] ?? 1));
+  const drawn = drawnSize(name, size);
   const xml = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" fill="currentColor">${body}</svg>`;
   return <SvgXml xml={xml} width={drawn} height={drawn} color={color} />;
 }
