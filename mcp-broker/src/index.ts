@@ -22,6 +22,7 @@ import { replayCleanupBarrier } from './replayCleanupBarrier.js';
 import { coordinatedBoundRefresh } from './coordinatedBoundRefresh.js';
 import { refreshRequest, type RefreshRequest } from './refreshRequest.js';
 import { verifiedGrant } from './verifiedGrant.js';
+import { oauthRequestTooLarge } from './oauthRequestSize.js';
 
 export { GrantCoordinator, AssertionReplay, ConnectionIndex };
 
@@ -192,6 +193,9 @@ export default {
     if (env.COORDINATED_INDEX_LOCAL_TEST === 'true' && (env.COORDINATED_LOCAL_TEST !== 'true' || !env.CONNECTION_INDEX)) return unavailable();
     if (env.LOCAL_CIMD_TEST === 'true' && !localCimdAllowed(env.COORDINATED_LOCAL_TEST === 'true', env.LOCAL_ASSERTION_REPLAY_TEST === 'true', Cloudflare.compatibilityFlags.global_fetch_strictly_public === true)) return unavailable();
     if (env.COORDINATED_LOCAL_TEST === 'true') {
+      try {
+        if (await oauthRequestTooLarge(req as unknown as Request)) return Response.json({ error: 'invalid_request' }, { status: 413, headers: { 'Cache-Control': 'no-store' } });
+      } catch { return unavailable(); }
       if (!localCoordinatorTestAllowed(origin, env.SUPABASE_URL, !!env.GRANT_COORDINATORS, validSessionEncryptionKey(env.SESSION_ENCRYPTION_KEY))) return unavailable();
       if (env.LOCAL_ASSERTION_REPLAY_TEST === 'true') {
         if (!env.ASSERTION_REPLAY) return unavailable();

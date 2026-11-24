@@ -19,6 +19,15 @@ async function assertion(privateKey, jti, subject = clientId, audience = issuer)
 }
 
 describe('pinned provider assertion verifier integration', () => {
+  it('rejects oversized token forms before contacting authorization storage', async () => {
+    const origin = 'http://127.0.0.1:18791';
+    const bindings = { OAUTH_KV: env.OAUTH_KV, BROKER_ENABLED: 'true', BROKER_ORIGIN: origin, SUPABASE_URL: 'http://127.0.0.1:55421', SUPABASE_OAUTH_CLIENT_ID: 'synthetic-client', SUPABASE_ANON_KEY: 'synthetic-key', SESSION_ENCRYPTION_KEY: encode(new Uint8Array(32)), GRANT_COORDINATORS: env.GRANTS, CONNECTION_INDEX: env.CONNECTION_INDEX, COORDINATED_LOCAL_TEST: 'true', COORDINATED_INDEX_LOCAL_TEST: 'true' };
+    for (const path of ['/oauth/token', '/oauth/register', '/authorize']) {
+      const response = await broker.fetch(new Request(`${origin}${path}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a'.repeat(65537) }), bindings, { waitUntil() {} });
+      expect(response.status).toBe(413);
+      expect((await response.json()).error).toBe('invalid_request');
+    }
+  });
   it('runs the broker consent, upstream callback and coordinated signed token lifecycle', async () => {
     const origin = 'http://127.0.0.1:18791';
     const client = `https://client.example/${crypto.randomUUID()}`;
@@ -80,12 +89,19 @@ describe('pinned provider assertion verifier integration', () => {
       const callbackCookie = approved.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
       const completed = await broker.fetch(new Request(callback, { headers: { cookie: callbackCookie } }), bindings, ctx);
       expect(completed.status).toBe(302);
-      const stored = await env.OAUTH_KV.list();
-      for (const key of stored.keys) {
-        const value = await env.OAUTH_KV.get(key.name);
-        expect(value || '').not.toContain('synthetic-upstream-access');
-        expect(value || '').not.toContain('synthetic-upstream-refresh');
-      }
+      const expectNoUpstreamSecrets = async () => {
+        let cursor;
+        do {
+          const stored = await env.OAUTH_KV.list(cursor ? { cursor } : {});
+          for (const key of stored.keys) {
+            const value = await env.OAUTH_KV.get(key.name);
+            expect(value || '').not.toContain('synthetic-upstream-access');
+            expect(value || '').not.toContain('synthetic-upstream-refresh');
+          }
+          cursor = stored.list_complete ? undefined : stored.cursor;
+        } while (cursor);
+      };
+      await expectNoUpstreamSecrets();
       const redirect = new URL(completed.headers.get('location'));
       expect(redirect.searchParams.get('state')).toBe('synthetic-state');
       const direct = `${json({ alg: 'none' })}.${json({ sub: 'synthetic-user' })}.synthetic`;
@@ -106,6 +122,7 @@ describe('pinned provider assertion verifier integration', () => {
       const exchange = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: tokenForm }), bindings, ctx);
       const tokens = await exchange.json();
       expect(exchange.status, JSON.stringify(tokens)).toBe(200);
+      await expectNoUpstreamSecrets();
       expect(tokens.refresh_token).toBeTruthy();
       expect((await list()).map((grant) => grant.status)).toEqual(['active']);
       const foreignRevoke = new URLSearchParams({ token: tokens.refresh_token, client_id: otherClient, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await assertion(otherKeys.privateKey, crypto.randomUUID(), otherClient, origin) });
@@ -124,6 +141,7 @@ describe('pinned provider assertion verifier integration', () => {
       const refresh = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: refreshForm }), bindings, ctx);
       const rotated = await refresh.json();
       expect(refresh.status, JSON.stringify(rotated)).toBe(200);
+      await expectNoUpstreamSecrets();
       expect(upstreamRefreshes).toBe(1);
       const replay = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: refreshForm }), bindings, ctx);
       expect((await replay.json()).error).toBe('invalid_client');
