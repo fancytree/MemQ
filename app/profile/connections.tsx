@@ -1,7 +1,7 @@
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MascotState } from '@/components/mascot/MascotState';
 import { SecondaryPageNav } from '@/components/SecondaryPageNav';
-import { mcpBrokerUrl as brokerBaseUrl } from '@/lib/mcp';
+import { mcpBrokerUrl as brokerBaseUrl, mcpEnabled } from '@/lib/mcp';
 import { McpSetupSheet } from '@/components/McpSetupSheet';
 import { safeBack } from '@/lib/safeBack';
 import { supabase } from '@/lib/supabase';
@@ -10,7 +10,7 @@ import { homeColors } from '@/theme/colors';
 import { Feather } from '@expo/vector-icons';
 import { RowIcon } from '@/components/RowIcon';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
+import { Redirect, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -33,7 +33,11 @@ async function brokerRequest(path: string, method = 'GET') {
   return response;
 }
 
-export default function ConnectionsScreen() {
+export default function ConnectionsRoute() {
+  return mcpEnabled ? <ConnectionsScreen /> : <Redirect href="/profile/settings" />;
+}
+
+function ConnectionsScreen() {
   const [grants, setGrants] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
