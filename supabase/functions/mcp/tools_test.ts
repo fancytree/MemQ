@@ -91,7 +91,7 @@ Deno.test('rejects unconfirmed deletion and foreign lesson mutations', async () 
   const foreignLesson = await call(fake.client, 'update_lesson', { lesson_id: lessonId, name: 'Changed' });
   const foreignCard = await call(fake.client, 'delete_card', { lesson_id: lessonId, card_id: lessonId, confirm: true });
   assert(noConfirm.includes('error') || noConfirm.includes('isError'), noConfirm);
-  assert(foreignLesson.includes('inaccessible') && foreignCard.includes('not accessible'), `${foreignLesson} ${foreignCard}`);
+  assert(foreignLesson.includes('not accessible') && foreignCard.includes('not accessible'), `${foreignLesson} ${foreignCard}`);
   assert(fake.writes.length === 0, 'unauthorized mutation');
 });
 
@@ -189,4 +189,38 @@ Deno.test('lists all lessons across stable pages', async () => {
   assert(first.includes('Test 0') && first.includes('Test 1') && !first.includes('Test 2') && first.includes('next_offset\\":2'), first);
   const second = await call(fake.client, 'list_lessons', { limit: 2, offset: 2 });
   assert(second.includes('Test 2') && !second.includes('Test 0') && second.includes('next_offset\\":null'), second);
+});
+
+Deno.test('accepts language card kind and rejects invalid values', async () => {
+  const fake = backend();
+  for (const kind of ['word', 'phrase', 'grammar']) {
+    const response = await call(fake.client, 'create_lesson', { name: 'Italian', learning_mode: 'language', cards: [{ term: 'ciao', definition: 'hello', language_data: { kind } }] });
+    assert(response.includes('cards_created'), response);
+    const cards = fake.rpcCalls.at(-1)!.p_cards as Array<{ language_data: { kind: string } }>;
+    assert(cards[0].language_data.kind === kind, 'language kind was not sent to the database');
+  }
+  const invalid = await call(fake.client, 'create_lesson', { name: 'Italian', learning_mode: 'language', cards: [{ term: 'ciao', definition: 'hello', language_data: { kind: 'invalid' } }] });
+  assert(invalid.includes('isError') && fake.rpcCalls.length === 3, invalid);
+});
+
+Deno.test('enforces the app display-unit limit for Chinese and Latin options', async () => {
+  const fake = backend();
+  const chinese = (count: number) => ({ card_id: lessonId, card_revision: lessonId, question_type: 'mcq', question_text: '选择正确答案', options: ['中'.repeat(count), '细胞分裂', '水分蒸发', '岩石形成', '动物消化'], correct_answer: '中'.repeat(count) });
+  const latin = (count: number) => ({ card_id: lessonId, card_revision: lessonId, question_type: 'mcq', question_text: 'Choose the answer', options: ['x'.repeat(count), 'Second', 'Third', 'Fourth', 'Fifth'], correct_answer: 'x'.repeat(count) });
+  for (const question of [chinese(30), latin(60)]) {
+    const response = await call(fake.client, 'add_practice_questions', { lesson_id: lessonId, questions: [question] });
+    assert(response.includes('questions_created'), response);
+  }
+  for (const question of [chinese(31), latin(61)]) {
+    const response = await call(fake.client, 'add_practice_questions', { lesson_id: lessonId, questions: [question] });
+    assert(response.includes('60 display units') && response.includes('isError'), response);
+  }
+  assert(fake.rpcCalls.length === 2, 'overlong options reached the database');
+});
+
+Deno.test('hides unexpected database exception details', async () => {
+  const client = { from() { throw new Error('synthetic-sensitive-provider-error'); } } as unknown as SupabaseClient;
+  const response = await call(client, 'list_lessons', {});
+  assert(response.includes('inspect it before retrying'), response);
+  assert(!response.includes('synthetic-sensitive-provider-error'), 'provider error leaked');
 });

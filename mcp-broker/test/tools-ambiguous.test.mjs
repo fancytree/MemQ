@@ -47,3 +47,68 @@ test('ambiguous creation failures tell the client to check before retrying', asy
     assert.doesNotMatch(body, /secret-provider-detail/, name);
   }
 });
+
+test('unexpected database exceptions are not exposed to MCP clients', async () => {
+  const id = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
+  const secret = 'synthetic-provider-secret-and-internal-address';
+  const query = {
+    select() { return query; }, eq() { return query; }, order() { return query; }, update() { return query; }, delete() { return query; },
+    async range() { throw new Error(secret); },
+    async maybeSingle() { throw new Error(secret); },
+  };
+  const client = { from() { return query; }, async rpc() { throw new Error(secret); } };
+  const handler = createMcpHandler(() => createMemqServer(client, 'owner'));
+  for (const [name, args] of [
+    ['list_lessons', {}],
+    ['list_cards', { lesson_id: id }],
+    ['update_lesson', { lesson_id: id, name: 'Example' }],
+    ['update_card', { lesson_id: id, card_id: id, term: 'Example' }],
+    ['delete_card', { lesson_id: id, card_id: id, confirm: true }],
+  ]) {
+    const response = await handler.fetch(new Request('https://example.test/mcp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }));
+    const body = await response.text();
+    assert.doesNotMatch(body, /synthetic-provider-secret-and-internal-address/, name);
+    assert.match(body, /inspect it before retrying/, name);
+  }
+});
+
+test('edit and delete response errors advise inspecting data before retrying', async () => {
+  const id = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
+  const client = {
+    async rpc() { return { data: null, error: { message: 'synthetic internal detail' } }; },
+    from(table) {
+      let write = false;
+      const query = {
+        select() { return query; }, eq() { return query; },
+        update() { write = true; return query; }, delete() { write = true; return query; },
+        async maybeSingle() {
+          if (write) return { data: null, error: { message: 'synthetic internal detail' } };
+          return { data: table === 'terms' ? { id, content_revision: id } : { id, learning_mode: 'knowledge' }, error: null };
+        },
+      };
+      return query;
+    },
+  };
+  const handler = createMcpHandler(() => createMemqServer(client, 'owner'));
+  const question = { card_id: id, card_revision: id, question_type: 'fill_blank', question_text: 'Explain', correct_answer: 'Example' };
+  for (const [name, args] of [
+    ['update_lesson', { lesson_id: id, name: 'Example' }],
+    ['delete_lesson', { lesson_id: id, confirm: true }],
+    ['update_card', { lesson_id: id, card_id: id, term: 'Example' }],
+    ['delete_card', { lesson_id: id, card_id: id, confirm: true }],
+    ['replace_practice_question', { lesson_id: id, question_id: id, question }],
+    ['delete_practice_question', { lesson_id: id, card_id: id, question_id: id, confirm: true }],
+  ]) {
+    const response = await handler.fetch(new Request('https://example.test/mcp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }));
+    const body = await response.text();
+    assert.match(body, /result is unknown/i, name);
+    assert.match(body, /before retrying/i, name);
+    assert.doesNotMatch(body, /synthetic internal detail/, name);
+  }
+});
