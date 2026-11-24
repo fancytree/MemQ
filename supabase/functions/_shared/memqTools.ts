@@ -209,11 +209,13 @@ export type MemqTool = {
   readonly annotations: MemqToolAnnotations;
   /** The view this tool's result is drawn in, where the host can draw one. */
   readonly view?: MemqViewName;
-  /** 'view' on a tool that changes something. Where views are drawn, the person's
-   *  press inside one is what calls it, and the model is not offered it at all.
-   *  A host that draws nothing still offers it to the model: that is the way
-   *  through for a conversation that is only text. */
-  readonly audience?: 'view';
+  /** On a tool that changes something: the view where the person makes that
+   *  change. Once that view can be drawn, the person's press inside it is what
+   *  calls this tool, and the model is not offered it at all. Until then, and in
+   *  a host that draws nothing, the model is: that is the way through for a
+   *  conversation that is only text. A writer with no view of its own stays with
+   *  the model. */
+  readonly savedIn?: MemqViewName;
   /** Validates `args` against `input`, then runs. Returns the plain result value;
    *  wrapping it for the wire is the transport's job. Throws on refusal. */
   readonly run: (args: unknown) => Promise<unknown>;
@@ -229,7 +231,7 @@ function tool<S extends z.ZodType>(definition: {
   input: S;
   annotations: MemqToolAnnotations;
   view?: MemqViewName;
-  audience?: 'view';
+  savedIn?: MemqViewName;
   run: (args: z.output<S>) => Promise<unknown>;
 }): MemqTool {
   return {
@@ -239,7 +241,7 @@ function tool<S extends z.ZodType>(definition: {
     input: definition.input,
     annotations: definition.annotations,
     view: definition.view,
-    audience: definition.audience,
+    savedIn: definition.savedIn,
     // Parsed outside the guard: what is wrong with the arguments is ours to say,
     // and the caller needs to hear it. Only what happens after that is hidden.
     run: async (args: unknown) => {
@@ -308,7 +310,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Create a lesson',
       description: languageRule + existingLessonRule + ' Create an empty lesson or cards without bundled questions only when requested. Prefer create_lesson_with_practice when creating cards so every card and its generated questions are saved together. Use language mode for language learning. Use the returned card IDs to generate and save relevant practice questions using add_practice_questions.',
       input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge'), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: z.array(card).max(100).default([]) }),
-      annotations: write, audience: 'view',
+      annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
         return await uncertainWrite(() => supabase.rpc('mcp_create_lesson', { p_name: name, p_description: description || null, p_learning_mode: learning_mode, p_cards: cards, p_deadline: deadline ?? null, p_cover_style: cover_style ?? null }), 'The lesson creation result is unknown. List lessons and inspect matching content before retrying to avoid duplicates.');
@@ -319,7 +321,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Create a lesson with practice',
       description: languageRule + existingLessonRule + ' Use your own model to create a lesson and cards with grounded practice questions, then save them together atomically. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' The learner sees the correct option and three sampled distractors. Generate the content in the user’s requested language; never invent facts that the source does not support.',
       input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge'), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: cardsWithPractice }),
-      annotations: write, audience: 'view',
+      annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
         return await uncertainWrite(() => supabase.rpc('mcp_create_lesson_with_practice', { p_name: name, p_description: description || null, p_learning_mode: learning_mode, p_deadline: deadline ?? null, p_cover_style: cover_style ?? null, p_cards: cards }), 'The lesson creation result is unknown. List lessons and inspect matching cards and questions before retrying to avoid duplicates.');
@@ -329,7 +331,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'add_cards_with_practice',
       title: 'Add cards with practice',
       description: languageRule + ' Use your own model to generate cards and practice for an owned lesson and save them together atomically. Each card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' The learner sees four choices.',
-      input: z.object({ lesson_id: z.uuid(), cards: cardsWithPractice }), annotations: write, audience: 'view',
+      input: z.object({ lesson_id: z.uuid(), cards: cardsWithPractice }), annotations: write, savedIn: 'card-drafts',
       run: async ({ lesson_id, cards }) => {
         return await uncertainWrite(() => supabase.rpc('mcp_add_cards_with_practice', { p_lesson_id: lesson_id, p_cards: cards }), 'The card creation result is unknown. List the lesson’s cards and questions before retrying to avoid duplicates.');
       },
@@ -339,7 +341,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Edit a lesson',
       description: 'Update only the supplied fields of an owned lesson. Null clears an optional description, deadline, or cover style. Only edit as requested.',
       input: z.object({ lesson_id: z.uuid(), name: z.string().trim().min(1).max(160).optional(), description: z.string().trim().max(2000).nullable().optional(), learning_mode: z.enum(['knowledge', 'language']).optional(), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional() }).refine((v) => atLeastOne(v, ['name', 'description', 'learning_mode', 'deadline', 'cover_style']), 'Provide at least one field to update.'),
-      annotations: write, audience: 'view',
+      annotations: write,
       run: async ({ lesson_id, ...changes }) => {
         const update = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
         if (typeof update.description === 'string' && !update.description) update.description = null;
@@ -354,7 +356,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Delete a lesson',
       description: 'Permanently delete an owned lesson and its cards. Use only after the user explicitly requests deletion and understands the cards will also be deleted.',
       input: z.object({ lesson_id: z.uuid(), confirm: z.literal(true).describe('True only after the user explicitly requested permanent deletion.') }),
-      annotations: destructive, audience: 'view',
+      annotations: destructive, savedIn: 'delete-confirm',
       run: async ({ lesson_id }) => {
         const { data, error } = await supabase.from('lessons').delete().eq('id', lesson_id).eq('user_id', userId).select('id, name').maybeSingle();
         if (error) throw new UserFacingToolError('The lesson deletion result is unknown. List lessons and inspect the lesson before retrying.');
@@ -366,7 +368,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'add_cards',
       title: 'Add cards to a lesson',
       description: languageRule + ' Add cards without bundled questions only when requested. Prefer add_cards_with_practice to save generated questions with each card. Use the returned card IDs to generate and save relevant practice questions using add_practice_questions.',
-      input: z.object({ lesson_id: z.uuid(), cards: z.array(card).min(1).max(100) }), annotations: write, audience: 'view',
+      input: z.object({ lesson_id: z.uuid(), cards: z.array(card).min(1).max(100) }), annotations: write, savedIn: 'card-drafts',
       run: async ({ lesson_id, cards }) => {
         const lesson = await ownedLesson(lesson_id);
         if (lesson.learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
@@ -379,7 +381,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'add_practice_questions',
       title: 'Save practice questions',
       description: languageRule + ' Generate practice questions yourself from the user’s cards and save them to an owned lesson. Include the card_revision from the version you read; if the card changes, reload it and regenerate. Cover each card with a meaningful multiple-choice and recall question when appropriate. For each multiple-choice question, save a pool of 5–6 plausible, distinct options, including exactly one correct answer. ' + optionLimitDescription + ' ' + recallLimitDescription + ' Aim for concise, similar-length options. The app will show the correct answer and three sampled distractors to the learner. Questions and options should be grounded in the card, in the user’s language, and not reveal the answer. This adds questions without deleting existing ones.',
-      input: z.object({ lesson_id: z.uuid(), questions: z.array(practiceQuestion).min(1).max(100) }), annotations: write, audience: 'view',
+      input: z.object({ lesson_id: z.uuid(), questions: z.array(practiceQuestion).min(1).max(100) }), annotations: write, savedIn: 'question-update',
       run: async ({ lesson_id, questions }) => {
         return await uncertainWrite(() => supabase.rpc('mcp_add_practice_questions', { p_lesson_id: lesson_id, p_questions: questions }), 'The question save result is unknown. List existing questions and reload card revisions before retrying to avoid duplicates.');
       },
@@ -406,7 +408,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'replace_practice_question',
       title: 'Edit a practice question',
       description: languageRule + ' Replace one saved question in an owned card with a complete corrected question. Supply the whole question and its existing card_id. Multiple-choice questions need a pool of 5–6 distinct concise options, including the correct answer; ' + optionLimitDescription + ' ' + recallLimitDescription + ' Only change questions the user asks to edit.',
-      input: z.object({ lesson_id: z.uuid(), question_id: z.uuid(), question: practiceQuestion }), annotations: write, audience: 'view',
+      input: z.object({ lesson_id: z.uuid(), question_id: z.uuid(), question: practiceQuestion }), annotations: write, savedIn: 'question-update',
       run: async ({ lesson_id, question_id, question }) => {
         const owned = await ownedCard(lesson_id, question.card_id);
         if (owned.content_revision !== question.card_revision) throw new UserFacingToolError('Card changed; reload it before updating the question.');
@@ -426,7 +428,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Delete a practice question',
       description: 'Permanently delete one saved question from an owned card, only after the user explicitly requests deletion.',
       input: z.object({ lesson_id: z.uuid(), card_id: z.uuid(), question_id: z.uuid(), confirm: z.literal(true).describe('True only after the user explicitly requested deletion.') }),
-      annotations: destructive, audience: 'view',
+      annotations: destructive, savedIn: 'question-update',
       run: async ({ lesson_id, card_id, question_id }) => {
         await ownedCard(lesson_id, card_id);
         const { data, error } = await supabase.from('questions').delete().eq('id', question_id).eq('term_id', card_id).select('id').maybeSingle();
@@ -440,7 +442,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Edit a card',
       description: languageRule + ' Update only supplied fields of a card in an owned lesson. Language detail fields merge with existing details; null clears all language details or the explanation. A content change marks existing practice questions stale, and stale questions are excluded from practice even if their content remains correct. List and review them; explain that they remain unavailable until saved against the current card revision, and ask the user before replacing or regenerating them.',
       input: z.object({ lesson_id: z.uuid(), card_id: z.uuid(), term: z.string().trim().min(1).max(300).optional(), definition: z.string().trim().min(1).max(4000).optional(), explanation: z.string().trim().max(4000).nullable().optional(), language_data: languageData.nullable().optional() }).refine((v) => atLeastOne(v, ['term', 'definition', 'explanation', 'language_data']), 'Provide at least one field to update.'),
-      annotations: write, audience: 'view',
+      annotations: write, savedIn: 'card-edit',
       run: async ({ lesson_id, card_id, ...changes }) => {
         const update = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
         if (typeof update.explanation === 'string' && !update.explanation) update.explanation = null;
@@ -455,7 +457,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       title: 'Delete a card',
       description: 'Permanently delete a card in an owned lesson. Use only after the user explicitly requests deletion.',
       input: z.object({ lesson_id: z.uuid(), card_id: z.uuid(), confirm: z.literal(true).describe('True only after the user explicitly requested permanent deletion.') }),
-      annotations: destructive, audience: 'view',
+      annotations: destructive, savedIn: 'delete-confirm',
       run: async ({ lesson_id, card_id }) => {
         await ownedLesson(lesson_id);
         const { data, error } = await supabase.from('terms').delete().eq('id', card_id).eq('lesson_id', lesson_id).select('id, term').maybeSingle();
@@ -521,7 +523,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'update_card_with_practice',
       title: 'Edit a card and its questions',
       description: languageRule + ' Save an edit to one card together with the questions written for it as edited. The card changes, the questions it had are removed, and the new ones take their place, all or nothing. Use it only for an edit the person has approved. ' + optionLimitDescription + ' ' + recallLimitDescription,
-      input: cardEditInput, annotations: write, audience: 'view',
+      input: cardEditInput, annotations: write, savedIn: 'card-edit',
       run: async ({ lesson_id, card_id, questions, ...changes }) => {
         const update = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
         if (typeof update.explanation === 'string' && !update.explanation) update.explanation = null;
@@ -581,7 +583,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
         lesson_id: z.uuid(),
         cards: z.array(cardQuestionSet).min(1).max(50).refine(withinQuestionBudget, 'A batch may contain at most 100 questions.').refine(oneSetPerCard, 'Name each card once.'),
       }),
-      annotations: write, audience: 'view',
+      annotations: write, savedIn: 'question-update',
       run: async ({ lesson_id, cards }) => {
         return await uncertainWrite(() => supabase.rpc('mcp_replace_card_questions', { p_lesson_id: lesson_id, p_cards: cards }), 'The question update result is unknown. Read the cards with list_cards_needing_questions before retrying.');
       },

@@ -14,6 +14,7 @@ const copies = [
   { source: 'supabase/functions/mcp/tools.ts', target: 'tools.ts', what: 'MCP tools', transform: (text, source) => banner(source) + forWorker(text) },
   { source: 'supabase/functions/_shared/memqTools.ts', target: 'memqTools.ts', what: 'MemQ tool surface', transform: (text, source) => banner(source) + forWorker(text) },
   { source: 'supabase/functions/_shared/directSession.ts', target: 'directSession.ts', what: 'Direct-session checks', transform: (text) => text },
+  { source: 'supabase/functions/_shared/memqViews.ts', target: 'memqViews.ts', what: 'MCP views', transform: (text) => text },
 ];
 
 for (const copy of copies) {

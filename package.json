@@ -16,7 +16,8 @@
     "tokens:sync": "node scripts/sync-color-tokens.cjs",
     "check:ui": "node scripts/sync-color-tokens.cjs --check && node scripts/build-design-system.cjs --check && node scripts/check-ui.cjs && node scripts/check-design-system.cjs && node scripts/check-runtime-assets.cjs",
     "design-system:build": "npm run tokens:sync && node scripts/build-design-system.cjs",
-    "start:local": "node --dns-result-order=ipv4first node_modules/expo/bin/cli start --dev-client --localhost --port 8081"
+    "start:local": "node --dns-result-order=ipv4first node_modules/expo/bin/cli start --dev-client --localhost --port 8081",
+    "mcp:views": "node scripts/build-mcp-views.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/caveat": "^0.4.2",

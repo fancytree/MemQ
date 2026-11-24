@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemQ view host</title>
+<!--
+  A stand-in for an MCP Apps host, for looking at MemQ's views locally. It plays
+  the host's half of the protocol, answers the view's tool calls from made-up
+  lessons, and logs everything the view asks for. Nothing here reaches a server.
+
+  Serve the repository root (the "mcp-views" launch configuration) and open
+  /preview/mcp-views/. The colours given to the view are approximations of a
+  host's, not any host's real values.
+-->
+<style>
+  :root { --page: #f5f4ed; --ink: #141413; --muted: #73726c; --line: #d1cfc5; --panel: #ffffff; }
+  :root[data-theme="dark"] { --page: #262624; --ink: #faf9f5; --muted: #9c9a92; --line: #4d4c48; --panel: #30302e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header label { display: flex; gap: 6px; align-items: center; }
+  select, button { font: inherit; }
+  main { display: flex; gap: 24px; padding: 24px 16px; align-items: flex-start; flex-wrap: wrap; }
+  #chat { flex: none; display: flex; flex-direction: column; gap: 12px; max-width: 100%; }
+  .bubble { align-self: flex-end; max-width: 85%; background: var(--line); border-radius: 12px; padding: 8px 12px; }
+  #frame-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+  iframe { display: block; width: 100%; border: 0; height: 120px; }
+  #log { flex: 1; min-width: 280px; }
+  #log h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+  #log ol { margin: 0; padding-left: 20px; }
+  #log li { margin-bottom: 6px; word-break: break-word; }
+  #log code { font-size: 12px; color: var(--muted); }
+  #full { position: fixed; inset: 0; display: none; flex-direction: column; background: var(--page); z-index: 10; }
+  #full.on { display: flex; }
+  #full .bar { display: flex; justify-content: space-between; align-items: center; height: 52px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #full .bar button { width: 44px; height: 44px; border: 0; background: none; color: var(--ink); font-size: 20px; cursor: pointer; }
+  #full .slot { flex: 1; }
+  /* Fullscreen restyles the frame where it is: moving an iframe reloads it. */
+  #frame-wrap.fullscreen { position: fixed; top: 52px; bottom: 77px; left: 0; right: 0; z-index: 11; border: 0; border-radius: 0; }
+  #frame-wrap.fullscreen iframe { height: 100% !important; max-width: 760px; margin: 0 auto; }
+  #full .composer { padding: 12px 16px 20px; border-top: 1px solid var(--line); }
+  #full .composer div { height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: flex; align-items: center; padding: 0 16px; max-width: 760px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <label>Case
+    <select id="case">
+      <option value="new">New lesson</option>
+      <option value="existing">A lesson they have, one repeat</option>
+      <option value="saved">Drawn again after saving</option>
+    </select>
+  </label>
+  <label>Theme <select id="theme"><option>light</option><option>dark</option></select></label>
+  <label>Width <select id="width"><option value="680">Desktop chat</option><option value="390">Phone</option></select></label>
+  <label><input type="checkbox" id="offer-full" checked> Fullscreen offered</label>
+  <label><input type="checkbox" id="fail"> Next save fails</label>
+  <button id="reload" type="button">Draw again</button>
+</header>
+<main>
+  <section id="chat">
+    <div class="bubble" id="asked"></div>
+    <div id="frame-wrap"></div>
+  </section>
+  <section id="log"><h2>What the view asked the host for</h2><ol id="entries"></ol></section>
+</main>
+<div id="full">
+  <div class="bar"><b>MemQ</b><button id="close-full" type="button" aria-label="Close">×</button></div>
+  <div class="slot" id="full-slot"></div>
+  <div class="composer"><div>Reply…</div></div>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const question = (term) => [
+    { question_type: 'mcq', question_text: `Which describes ${term}?`, options: [`About ${term}`, 'Cold steeping', 'A paper cone', 'A metal basket', 'A cloth bag'], correct_answer: `About ${term}` },
+    { question_type: 'fill_blank', question_text: `Name the method: ${term}.`, correct_answer: term },
+  ];
+  const card = (term, definition) => ({ term, definition, questions: question(term) });
+  const drafted = [
+    card('Siphon', 'Vapour pressure moves water up, then a vacuum draws it back.'),
+    card('Turkish coffee', 'Very fine grounds simmered unfiltered in a small pot.'),
+    card('Drip machine', 'Heated water showers over grounds in a basket filter.'),
+    card('Cold brew', 'Grounds steeped in cold water for many hours.'),
+    card('AeroPress', 'A short steep, then air pressure pushes the water through.'),
+  ];
+
+  let store;
+  function reset(which) {
+    store = {
+      lessons: [
+        { id: 'a6f1c2d3-0000-4000-8000-000000000001', name: 'Coffee brewing methods', learning_mode: 'knowledge', cover_style: null },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000002', name: 'Coffee origins', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf' },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000003', name: 'Cafe business basics', learning_mode: 'knowledge', cover_style: 'v1:sky:briefcase' },
+      ],
+      cards: { 'a6f1c2d3-0000-4000-8000-000000000001': ['French press', 'Moka pot', 'Cold brew'] },
+    };
+    if (which === 'saved') store.cards['a6f1c2d3-0000-4000-8000-000000000001'].push(...drafted.map((c) => c.term));
+  }
+
+  function draft(which) {
+    const existing = which !== 'new';
+    const target = existing
+      ? { kind: 'existing', lesson_id: store.lessons[0].id, lesson_name: store.lessons[0].name, learning_mode: 'knowledge' }
+      : { kind: 'new', name: 'Coffee at home', learning_mode: 'knowledge' };
+    const have = new Set((existing ? store.cards[store.lessons[0].id] : []).map((t) => t.toLowerCase()));
+    return { target, cards: drafted.map((c, i) => ({ id: `d${i + 1}`, ...c, already_in_lesson: have.has(c.term.toLowerCase()) })) };
+  }
+
+  const LIGHT = {
+    '--color-background-primary': '#ffffff', '--color-background-secondary': '#f5f4ed', '--color-text-primary': '#141413',
+    '--color-text-secondary': '#3d3d3a', '--color-text-tertiary': '#73726c', '--color-text-danger': '#b53333',
+    '--color-border-primary': '#c9c7bd', '--color-border-secondary': '#e8e6dc', '--font-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  };
+  const DARK = {
+    '--color-background-primary': '#30302e', '--color-background-secondary': '#262624', '--color-text-primary': '#faf9f5',
+    '--color-text-secondary': '#c2c0b6', '--color-text-tertiary': '#9c9a92', '--color-text-danger': '#f09595',
+    '--color-border-primary': '#5d5c57', '--color-border-secondary': '#3e3e38', '--font-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  };
+
+  let frame;
+  let mode = 'inline';
+  const theme = () => $('theme').value;
+  const context = () => ({
+    theme: theme(), displayMode: mode, platform: $('width').value === '390' ? 'mobile' : 'web',
+    availableDisplayModes: $('offer-full').checked ? ['inline', 'fullscreen'] : ['inline'],
+    containerDimensions: { width: Number($('width').value), maxHeight: 2000 },
+    styles: { variables: theme() === 'dark' ? DARK : LIGHT },
+  });
+
+  function log(what, detail) {
+    const li = document.createElement('li');
+    li.textContent = what + ' ';
+    if (detail !== undefined) { const code = document.createElement('code'); code.textContent = JSON.stringify(detail); li.append(code); }
+    $('entries').prepend(li);
+  }
+  const post = (message) => frame.contentWindow.postMessage({ jsonrpc: '2.0', ...message }, '*');
+
+  function answerTool(name, args) {
+    if (name === 'list_lessons') return { lessons: store.lessons, next_offset: null };
+    if (name === 'list_cards') return { cards: (store.cards[args.lesson_id] || []).map((term) => ({ term })), next_offset: null };
+    // The worst failure: the write lands, and then the answer is lost on the way.
+    if ($('fail').checked && (name === 'create_lesson_with_practice' || name === 'add_cards_with_practice')) {
+      $('fail').checked = false;
+      answerTool(name, args);
+      return { error: 'The lesson creation result is unknown.' };
+    }
+    if (name === 'create_lesson_with_practice') {
+      const id = `a6f1c2d3-0000-4000-8000-${String(Date.now()).slice(-12)}`;
+      store.lessons.unshift({ id, name: args.name, learning_mode: args.learning_mode, cover_style: args.cover_style || null });
+      store.cards[id] = args.cards.map((c) => c.term);
+      return { lesson_id: id, cards_created: args.cards.length };
+    }
+    if (name === 'add_cards_with_practice') {
+      (store.cards[args.lesson_id] = store.cards[args.lesson_id] || []).push(...args.cards.map((c) => c.term));
+      return { lesson_id: args.lesson_id, cards_created: args.cards.length };
+    }
+    return { error: `No such tool: ${name}` };
+  }
+
+  function setMode(next) {
+    mode = next;
+    const full = mode === 'fullscreen';
+    $('full').classList.toggle('on', full);
+    $('frame-wrap').classList.toggle('fullscreen', full);
+    if (!full) frame.style.height = frame.dataset.inlineHeight || '120px';
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!frame || event.source !== frame.contentWindow) return;
+    const m = event.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    switch (m.method) {
+      case 'ui/initialize':
+      case 'initialize':
+        log(`${m.method}`, m.params.appCapabilities);
+        post({ id: m.id, result: { protocolVersion: '2026-01-26', hostCapabilities: { openLinks: {}, serverTools: {} }, hostInfo: { name: 'memq-local-host', version: '0' }, hostContext: context() } });
+        break;
+      case 'ui/notifications/initialized': {
+        const d = draft($('case').value);
+        post({ method: 'ui/notifications/tool-input', params: { arguments: { cards: drafted } } });
+        post({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: JSON.stringify({ shown: true, saved: false, drafted: d.cards.length }) }], structuredContent: d } });
+        break;
+      }
+      case 'ui/notifications/size-changed':
+        frame.dataset.inlineHeight = `${m.params.height}px`;
+        if (mode === 'inline') frame.style.height = `${m.params.height}px`;
+        break;
+      case 'tools/call': {
+        log(`tools/call ${m.params.name}`, m.params.name.startsWith('list_') ? undefined : { ...m.params.arguments, cards: (m.params.arguments.cards || []).map((c) => c.term) });
+        const answer = answerTool(m.params.name, m.params.arguments || {});
+        setTimeout(() => post({ id: m.id, result: answer.error
+          ? { content: [{ type: 'text', text: answer.error }], isError: true }
+          : { content: [{ type: 'text', text: JSON.stringify(answer) }] } }), 350);
+        break;
+      }
+      case 'ui/request-display-mode': {
+        const wanted = m.params.mode;
+        const granted = context().availableDisplayModes.includes(wanted) ? wanted : mode;
+        log('ui/request-display-mode', { wanted, granted });
+        setMode(granted);
+        post({ id: m.id, result: { mode: granted } });
+        post({ method: 'ui/notifications/host-context-changed', params: { displayMode: granted } });
+        break;
+      }
+      case 'ui/open-link': log('ui/open-link', m.params); post({ id: m.id, result: {} }); break;
+      case 'ui/update-model-context': log('ui/update-model-context', m.params.content[0].text); post({ id: m.id, result: {} }); break;
+      default: if (m.id !== undefined) post({ id: m.id, error: { code: -32601, message: 'Method not found' } });
+    }
+  });
+
+  async function draw() {
+    reset($('case').value);
+    mode = 'inline';
+    $('full').classList.remove('on');
+    document.documentElement.dataset.theme = theme();
+    $('chat').style.width = `${$('width').value}px`;
+    $('asked').textContent = $('case').value === 'new' ? 'Make me a lesson on brewing coffee at home' : 'Add a few more methods to my coffee lesson';
+    $('entries').replaceChildren();
+    const html = await (await fetch('/supabase/functions/_shared/views/card-drafts.html', { cache: 'no-store' })).text();
+    frame = document.createElement('iframe');
+    // A real host isolates the view in its own origin. Here it shares this page's,
+    // only so that the view can be driven from outside for testing; the view does
+    // not rely on either.
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.title = 'MemQ';
+    frame.srcdoc = html;
+    $('frame-wrap').replaceChildren(frame);
+  }
+
+  $('close-full').addEventListener('click', () => {
+    setMode('inline');
+    post({ method: 'ui/notifications/host-context-changed', params: { displayMode: 'inline' } });
+  });
+  $('theme').addEventListener('change', () => {
+    document.documentElement.dataset.theme = theme();
+    post({ method: 'ui/notifications/host-context-changed', params: { theme: theme(), styles: { variables: theme() === 'dark' ? DARK : LIGHT } } });
+  });
+  for (const id of ['case', 'width', 'offer-full', 'reload']) $(id).addEventListener(id === 'reload' ? 'click' : 'change', draw);
+  void draw();
+})();
+</script>
+</body>
+</html>

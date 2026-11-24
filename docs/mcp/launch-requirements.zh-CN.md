@@ -164,6 +164,20 @@ ChatGPT 的帮助文档说 skill 目前面向 Business、Enterprise、Edu。所�
 
 还没有界面的写入操作：改课程名称、截止日期和封面（`update_lesson`），以及单独增删改一道题。界面生效后，这些在支持界面的宿主里将无法使用，要么补界面，要么接受。
 
+### 第一个界面：选卡片（2026-11-24）
+
+`card-drafts` 已做好，建课和往已有课程加卡片共用。源文件是 `supabase/functions/_shared/views/card-drafts.html`，改完运行 `npm run mcp:views` 生成 `memqViews.ts`，两个服务端都从这里取。
+
+- 对话里：课程封面、课程名（或"Adding to 课程名"）、前三张卡片、Review all 和 Save N cards 两个按钮。
+- Review all 请求全屏；宿主不提供全屏时，在原地展开完整列表。
+- 完整列表沿用 app 导入页：课程输入框（输入时下拉匹配已有课程，否则就是新课程名）、Select all / Clear all、勾选行、已在课程里的卡片默认不勾并标注。
+- 保存后显示"N cards saved in 课程名"和 Open the lesson，并悄悄告诉模型存了什么。Open the lesson 用 `memq://lessons/<id>`，没装 app 的设备上打不开。
+- 防重复保存：界面每次绘制都会重新核对课程里已有的卡片；保存报错时也先核对，已经存进去的卡片不会再被勾上。
+
+写入工具的隐藏规则改成按界面逐个生效：每个写入工具标明它从哪个界面保存，那个界面提供了，它才对模型隐藏。现在只有 `card-drafts`，所以只有建课和加卡片相关的四个写入工具被隐藏，编辑、换题、删除仍走模型。`update_lesson` 没有界面，一直留给模型，这一点和"写入只能通过界面"的决定不一致，要么以后补界面，要么接受。
+
+本地查看：启动 `mcp-views` 预览配置，打开 `/preview/mcp-views/`。那是一个模拟宿主，数据是假的，颜色只是近似值，不代表 Claude 或 ChatGPT 的真实样子。
+
 ## 8. 上架材料
 
 | 材料 | Claude 目录 | ChatGPT 插件目录 |

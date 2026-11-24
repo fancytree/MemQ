@@ -33,28 +33,28 @@ const result = (value: unknown) => value instanceof Shown
 
 /**
  * With no views, every tool is offered to the model and the conversation is text:
- * the model drafts, asks, and then saves. With views, a drafting tool carries the
- * page that shows its draft, and the tools that change anything are marked for
- * the view alone, so in a host that honours it nothing is written or deleted
- * except by the person's own press.
+ * the model drafts, asks, and then saves. Each view that is supplied changes two
+ * things: the tool that drafts for it carries the page that shows the draft, and
+ * the tools that save from it are marked for the view alone, so in a host that
+ * honours the mark that change is made only by the person's own press.
  *
- * That marking is a request to the host, not something this server can enforce:
- * a call arrives the same whoever started it. It is only made when there are
- * views, because without one there would be nothing left that could save.
+ * The mark follows the view, one at a time, so a view can be added without taking
+ * away the other flows before their own views exist. It is a request to the host,
+ * not something this server can enforce: a call arrives the same whoever started it.
  */
 export function createMemqServer(supabase: SupabaseClient, userId: string, views: MemqViews = {}) {
   const server = new McpServer({ name: 'MemQ', version: '0.3.0' });
-  const drawn = Object.keys(views) as MemqViewName[];
-  for (const name of drawn) {
+  for (const name of Object.keys(views) as MemqViewName[]) {
     const html = views[name] as string;
     server.registerResource(`memq-${name}`, viewUri(name), { mimeType: VIEW_MIME }, async (uri: URL) => ({
-      contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html }],
+      // The host draws the frame, so the page draws none of its own.
+      contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html, _meta: { ui: { prefersBorder: true } } }],
     }));
   }
   for (const tool of memqTools(supabase, userId)) {
     const ui: Record<string, unknown> = {};
     if (tool.view && views[tool.view]) ui.resourceUri = viewUri(tool.view);
-    if (tool.audience === 'view' && drawn.length) ui.visibility = ['app'];
+    if (tool.savedIn && views[tool.savedIn]) ui.visibility = ['app'];
     server.registerTool(tool.name, {
       title: tool.title,
       description: tool.description,

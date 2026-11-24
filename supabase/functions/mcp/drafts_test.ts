@@ -1,6 +1,7 @@
 import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer, VIEW_MIME, viewUri, type MemqViews } from './tools.ts';
+import { memqViews } from '../_shared/memqViews.ts';
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 
@@ -198,21 +199,43 @@ Deno.test('with views, drafts carry their page and whatever writes is left to th
   const by = new Map(tools.map((tool) => [tool.name, tool]));
   assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the draft does not name its page');
   assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm'), 'the confirmation does not name its page');
+  // Every writer is left to a view, except the one that has no view of its own yet.
   for (const tool of tools) {
     const writes = tool.annotations?.readOnlyHint !== true;
     const forViewOnly = tool._meta?.ui?.visibility?.join() === 'app';
-    assert(writes === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes is offered to the model' : 'only reads is hidden from it'}`);
+    assert((writes && tool.name !== 'update_lesson') === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes' : 'only reads'} is ${forViewOnly ? 'hidden from' : 'offered to'} the model`);
   }
   const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string; mimeType: string }>;
   assert(listed.length === 4 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));
-  const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts') }, views)).result?.contents as Array<{ text: string; mimeType: string }>;
+  const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts') }, views)).result?.contents as Array<{ text: string; mimeType: string; _meta?: { ui?: { prefersBorder?: boolean } } }>;
   assert(page[0].mimeType === VIEW_MIME && page[0].text.includes('<title>drafts</title>'), JSON.stringify(page));
+  assert(page[0]._meta?.ui?.prefersBorder === true, 'the page asks the host for no frame');
 });
 
-Deno.test('a view is only promised where its page was supplied', async () => {
+Deno.test('one view at a time: only the tools that save from a supplied view leave the model', async () => {
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {}, { 'card-drafts': '<!doctype html>' })).result?.tools as Listed[];
   const by = new Map(tools.map((tool) => [tool.name, tool]));
   assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the supplied page was not tied to its tool');
   assert(!by.get('confirm_delete')?._meta?.ui?.resourceUri, 'a tool was tied to a page nobody supplied');
+  for (const name of ['create_lesson_with_practice', 'add_cards_with_practice', 'create_lesson', 'add_cards']) {
+    assert(by.get(name)?._meta?.ui?.visibility?.join() === 'app', `${name} is still offered to the model beside the drafts view`);
+  }
+  for (const name of ['delete_lesson', 'update_card_with_practice', 'replace_card_questions', 'update_lesson']) {
+    assert(!by.get(name)?._meta?.ui?.visibility, `${name} was taken from the model before its view exists`);
+  }
+});
+
+Deno.test('the drafts page served is the one in views/, and ready for a host', async () => {
+  const source = await Deno.readTextFile(new URL('../_shared/views/card-drafts.html', import.meta.url));
+  assert(memqViews['card-drafts'] === source, 'memqViews.ts is out of date: run node scripts/build-mcp-views.mjs');
+  // Nothing outside the page is fetched: the default policy allows none of it.
+  assert(!/<(script|link|img|iframe)[^>]+(src|href)=["']?(https?:)?\/\//i.test(source), 'the page loads something from elsewhere');
+  // Card text is set as text: the only markup parsed is the page's own drawings.
+  const markup = source.match(/[^\n]*innerHTML[^\n]*/g) ?? [];
+  assert(markup.length === 1 && /key === 'svg'\) node\.innerHTML = value;/.test(markup[0]), `the page writes markup outside its fixed drawings: ${markup.join(' | ')}`);
+  assert(!/insertAdjacentHTML|outerHTML|document\.write/.test(source), 'the page writes markup another way');
+  const fake = backend();
+  const tools = (await send(fake.client, 'tools/list', {}, memqViews)).result?.tools as Listed[];
+  assert(tools.find((tool) => tool.name === 'draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the built views were not offered');
 });

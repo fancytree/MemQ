@@ -2,6 +2,7 @@ import OAuthProvider, { AuthorizationError, CimdFetchError, OAuthError, authoriz
 import { createClient } from '@supabase/supabase-js';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createMemqServer } from './tools.js';
+import { memqViews } from './memqViews.js';
 import { consentPage } from './consent.js';
 import { localCimdAllowed, localCoordinatorTestAllowed, validSessionEncryptionKey, validateBrokerRuntime } from './runtime.js';
 import { handleConnections } from './connections.js';
@@ -141,7 +142,7 @@ const apiHandler = {
     const client = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, { global: { headers: { Authorization: `Bearer ${session.accessToken}` } }, auth: { autoRefreshToken: false, persistSession: false } });
     const { data: { user }, error } = await client.auth.getUser();
     if (error || !user || user.id !== session.userId) return new Response('Unauthorized', { status: 401 });
-    return createMcpHandler(() => createMemqServer(client, user.id)).fetch(req);
+    return createMcpHandler(() => createMemqServer(client, user.id, memqViews)).fetch(req);
   },
 };
 
