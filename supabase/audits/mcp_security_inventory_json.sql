@@ -23,9 +23,15 @@ WITH relations AS (
   SELECT schemaname, tablename, policyname, permissive, roles, cmd, qual, with_check
   FROM pg_catalog.pg_policies WHERE schemaname IN ('public', 'storage')
 ), table_grants AS (
-  SELECT table_schema, table_name, grantee, privilege_type, is_grantable
-  FROM information_schema.table_privileges
-  WHERE table_schema IN ('public', 'storage') AND grantee IN ('anon', 'authenticated', 'PUBLIC')
+  SELECT n.nspname AS table_schema, c.relname AS table_name,
+         CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE r.rolname::text END AS grantee,
+         a.privilege_type, CASE WHEN a.is_grantable THEN 'YES' ELSE 'NO' END AS is_grantable
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a
+  LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+  WHERE n.nspname IN ('public', 'storage') AND c.relkind IN ('r', 'p', 'v', 'm')
+    AND (a.grantee = 0 OR r.rolname IN ('anon', 'authenticated'))
 ), functions AS (
   SELECT n.nspname AS schema_name, p.proname AS name,
          pg_get_function_identity_arguments(p.oid) AS arguments,

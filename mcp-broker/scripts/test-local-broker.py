@@ -13,7 +13,7 @@ port=int(os.environ.get('MEMQ_BROKER_TEST_PORT','8787'))
 assert 1024 <= port <= 65535
 broker=f'http://127.0.0.1:{port}'
 callback='http://127.0.0.1:18473/oauth/callback'
-status=json.loads(subprocess.check_output(['npx','--offline','--yes','supabase@latest','status','--output','json','--workdir',project],env=dict(os.environ,NPM_CONFIG_CACHE='/private/tmp/memq-npm-cache'),stderr=subprocess.DEVNULL))
+status=json.loads(subprocess.check_output(['npx','--offline','--yes','supabase@latest','status','--output','json','--workdir',project],env=dict(os.environ,NPM_CONFIG_CACHE=os.environ.get('NPM_CONFIG_CACHE','/private/tmp/memq-npm-cache')),stderr=subprocess.DEVNULL))
 key=status.get('ANON_KEY') or status['PUBLISHABLE_KEY']
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None
@@ -52,6 +52,63 @@ if len(sys.argv)>1 and sys.argv[1]=='prepare':
  sys.exit(0)
 user=obj(supabase+'/auth/v1/signup','POST',{'email':f'broker-{secrets.token_hex(4)}@example.test','password':'Local-Only-Testing-123!'})
 direct=user['access_token']
+if os.environ.get('MEMQ_TEST_OAUTH_RLS') == '1':
+ # Use a separately registered local Auth client, not the broker token, to
+ # verify RLS against an actual OAuth Server access token and a direct session.
+ rls_client=register(supabase+'/auth/v1','Local RLS test',callback)
+ verifier=secrets.token_urlsafe(48)
+ challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+ params={'client_id':rls_client['client_id'],'redirect_uri':callback,'response_type':'code','scope':'openid offline_access','code_challenge':challenge,'code_challenge_method':'S256','state':'rls-test'}
+ _,headers,_=request(supabase+'/auth/v1/oauth/authorize?'+urllib.parse.urlencode(params))
+ auth_id=urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['authorization_id'][0]
+ details=obj(supabase+'/auth/v1/oauth/authorizations/'+auth_id,bearer=direct)
+ consent=details if 'redirect_url' in details else obj(supabase+'/auth/v1/oauth/authorizations/'+auth_id+'/consent','POST',{'action':'approve'},direct)
+ query=urllib.parse.parse_qs(urllib.parse.urlparse(consent['redirect_url']).query)
+ assert query.get('state')==['rls-test']
+ oauth=obj(supabase+'/auth/v1/oauth/token','POST',{'grant_type':'authorization_code','client_id':rls_client['client_id'],'redirect_uri':callback,'code_verifier':verifier,'code':query['code'][0]},form=True)['access_token']
+ claims=json.loads(base64.urlsafe_b64decode(oauth.split('.')[1]+'==='))
+ assert claims.get('client_id')==rls_client['client_id'], 'OAuth token lacks the expected client identity'
+ # Auth endpoints are outside database RLS; touch only disposable metadata.
+ try:
+  obj(supabase+'/auth/v1/user','PUT',{'data':{'local_mcp_audit':'temporary'}},bearer=oauth)
+  audited=obj(supabase+'/auth/v1/user',bearer=direct)
+  assert audited.get('user_metadata',{}).get('local_mcp_audit')=='temporary'
+  print('AUTH_METADATA_AUDIT: OAuth token can update the disposable user metadata')
+ except RuntimeError as e:
+  if ': 401 ' not in str(e) and ': 403 ' not in str(e): raise
+  print('AUTH_METADATA_AUDIT: OAuth token was denied user metadata updates')
+ personal=['user_daily_progress','profiles','ai_usage','chat_threads','chat_messages','user_term_progress']
+ private_lesson=obj(supabase+'/rest/v1/rpc/mcp_create_lesson','POST',{'p_name':'RLS fixture','p_description':None,'p_learning_mode':'knowledge','p_cards':[{'term':'RLS card','definition':'Test'}]},bearer=direct)
+ for table in personal:
+  endpoint=supabase+'/rest/v1/'+table
+  row={'user_id':user['user']['id'],'value':1}
+  if table=='user_term_progress': row['term_id']=private_lesson['cards'][0]['id']
+  request(endpoint,'POST',row,bearer=direct)
+  assert len(obj(endpoint+'?select=*',bearer=direct))==1,table
+  assert obj(endpoint+'?select=*',bearer=oauth)==[],table
+  try:
+   request(endpoint,'POST',{**row,'value':2},bearer=oauth)
+   raise AssertionError('OAuth token inserted private data: '+table)
+  except RuntimeError as e:
+   assert ': 403 ' in str(e),str(e)
+  request(endpoint+'?user_id=eq.'+user['user']['id'],'PATCH',{'value':3},bearer=oauth)
+  request(endpoint+'?user_id=eq.'+user['user']['id'],'DELETE',bearer=oauth)
+  assert obj(endpoint+'?select=value',bearer=direct)==[{'value':1}], 'OAuth token modified private data: '+table
+ # Exercise the actual review-events migration and its invoker-security aggregate.
+ events=supabase+'/rest/v1/review_events'
+ event={'user_id':user['user']['id'],'term_id':private_lesson['cards'][0]['id'],'is_correct':True}
+ request(events,'POST',event,bearer=direct)
+ assert len(obj(events+'?select=*',bearer=direct))==1
+ assert obj(events+'?select=*',bearer=oauth)==[]
+ try:
+  request(events,'POST',event,bearer=oauth)
+  raise AssertionError('OAuth token inserted review events')
+ except RuntimeError as e:
+  assert ': 403 ' in str(e),str(e)
+ daily={'since':'1970-01-01T00:00:00Z','tz_offset_minutes':0}
+ assert len(obj(supabase+'/rest/v1/rpc/review_days','POST',daily,bearer=direct))==1
+ assert obj(supabase+'/rest/v1/rpc/review_days','POST',daily,bearer=oauth)==[]
+ request(supabase+'/rest/v1/lessons?id=eq.'+private_lesson['id'],'DELETE',bearer=direct)
 client=register(broker,'Local MCP client',callback)
 def deny_authorization(client_id):
  cookies.clear()
@@ -125,6 +182,16 @@ assert {'create_lesson_with_practice','add_cards_with_practice','add_practice_qu
 choice={'question_type':'mcq','question_text':'What is an atom?','options':['Unit of matter','An organ','A wave','A color','A planet'],'correct_answer':'Unit of matter'}
 recall={'question_type':'fill_blank','question_text':'Explain an atom.','correct_answer':'Unit of matter'}
 bundle={'term':'Atom','definition':'Unit of matter','questions':[choice,recall]}
+# NFC normalization keeps a 60-unit decomposed answer below the database limit
+# and ensures the stored correct answer exactly matches the stored option.
+decomposed='e\u0301'*60
+normalized='é'*60
+accent_choice={**choice,'options':[decomposed,'An organ','A wave','A color','A planet'],'correct_answer':decomposed}
+accent=mcp('create_lesson_with_practice',{'name':'NFC boundary','cards':[{**bundle,'questions':[accent_choice,recall]}]})
+accent_card=accent['cards'][0]['id']
+accent_rows=mcp('list_practice_questions',{'lesson_id':accent['id'],'card_id':accent_card})['questions']
+assert any(q['correct_answer']==normalized and normalized in q['options'] for q in accent_rows if q['question_type']=='mcq')
+assert mcp('delete_lesson',{'lesson_id':accent['id'],'confirm':True})['deleted_lesson']['id']==accent['id']
 chinese_choice={'question_type':'mcq','question_text':'光合作用是什么？','options':['植物利用光能制造养分','细胞分裂的过程','水分蒸发的现象','岩石形成的过程','动物消化食物'],'correct_answer':'植物利用光能制造养分'}
 chinese_recall={'question_type':'fill_blank','question_text':'解释光合作用。','correct_answer':'植物利用光能制造养分'}
 chinese_bundle={'term':'光合作用','definition':'植物利用光能制造养分','questions':[chinese_choice,chinese_recall]}
@@ -139,6 +206,28 @@ chinese=mcp('create_lesson_with_practice',{'name':'中文示例','cards':[chines
 chinese_card=chinese['cards'][0]
 chinese_questions=mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions']
 chinese_mcq=next(q for q in chinese_questions if q['question_type']=='mcq')
+# The app allows 60 display units: each Chinese character uses two.
+boundary_choice={**chinese_choice,'options':['中'*30,'细胞分裂的过程','水分蒸发的现象','岩石形成的过程','动物消化食物'],'correct_answer':'中'*30,'card_id':chinese_card['id'],'card_revision':chinese_card['content_revision']}
+assert mcp('add_practice_questions',{'lesson_id':chinese['id'],'questions':[boundary_choice]})['questions_created']==1
+boundary_saved=mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions']
+assert any(q['correct_answer']=='中'*30 and '中'*30 in q['options'] for q in boundary_saved if q['question_type']=='mcq')
+try:
+ mcp('add_practice_questions',{'lesson_id':chinese['id'],'questions':[{**boundary_choice,'options':['中'*31,*boundary_choice['options'][1:]],'correct_answer':'中'*31}]})
+ raise AssertionError('Overlong CJK option was accepted')
+except RuntimeError as e:
+ assert 'MCP call failed' in str(e),str(e)
+assert len(mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions'])==len(boundary_saved)
+# The app's typed-meaning limit is 100 display units (50 Chinese characters).
+boundary_recall={**chinese_recall,'correct_answer':'中'*50,'card_id':chinese_card['id'],'card_revision':chinese_card['content_revision']}
+assert mcp('add_practice_questions',{'lesson_id':chinese['id'],'questions':[boundary_recall]})['questions_created']==1
+recall_saved=mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions']
+assert any(q['question_type']=='fill_blank' and q['correct_answer']=='中'*50 and not q['is_stale'] for q in recall_saved)
+try:
+ mcp('add_practice_questions',{'lesson_id':chinese['id'],'questions':[{**boundary_recall,'correct_answer':'中'*51}]})
+ raise AssertionError('Overlong CJK recall answer was accepted')
+except RuntimeError as e:
+ assert 'MCP call failed' in str(e),str(e)
+assert len(mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions'])==len(recall_saved)
 try:
  mcp('replace_practice_question',{'lesson_id':chinese['id'],'question_id':chinese_mcq['id'],'question':{**mixed_choice,'card_id':chinese_card['id'],'card_revision':chinese_card['content_revision']}})
  raise AssertionError('Mixed-language replacement was accepted')
@@ -178,10 +267,10 @@ assert len(lesson['cards'])==1 and lesson['cards'][0]['term']=='Test' and lesson
 added=mcp('add_cards',{'lesson_id':lesson['id'],'cards':[{'term':'Extra','definition':'Another example'}]})
 assert added['cards_created']==1 and added['cards'][0]['term']=='Extra' and added['cards'][0]['id']
 assert mcp('delete_card',{'lesson_id':lesson['id'],'card_id':added['cards'][0]['id'],'confirm':True})['deleted_card']['id']==added['cards'][0]['id']
-language=mcp('create_lesson',{'name':'Language local test','learning_mode':'language','cards':[{'term':'ciao','definition':'hello','language_data':{'language_code':'it-IT','example':'Ciao amico'}}]})
+language=mcp('create_lesson',{'name':'Language local test','learning_mode':'language','cards':[{'term':'ciao','definition':'hello','language_data':{'kind':'word','language_code':'it-IT','example':'Ciao amico'}}]})
 language_card=mcp('list_cards',{'lesson_id':language['id']})['cards'][0]
-updated=mcp('update_card',{'lesson_id':language['id'],'card_id':language_card['id'],'language_data':{'pronunciation':'chow'}})['card']
-assert updated['language_data']=={'language_code':'it-IT','example':'Ciao amico','pronunciation':'chow'},updated
+updated=mcp('update_card',{'lesson_id':language['id'],'card_id':language_card['id'],'language_data':{'kind':'phrase','pronunciation':'chow'}})['card']
+assert updated['language_data']=={'kind':'phrase','language_code':'it-IT','example':'Ciao amico','pronunciation':'chow'},updated
 assert mcp('delete_lesson',{'lesson_id':language['id'],'confirm':True})['deleted_lesson']['id']==language['id']
 assert any(x['id']==lesson['id'] for x in mcp('list_lessons',{})['lessons'])
 cards=mcp('list_cards',{'lesson_id':lesson['id']})['cards']

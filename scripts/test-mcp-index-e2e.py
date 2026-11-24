@@ -57,6 +57,9 @@ try:
     shutil.copy2(repo / 'supabase/tests/mcp_staging_core.sql', migrations / '20261113000100_mcp_test_core.sql')
     for name in ('20261113090000_add_lesson_cover_style.sql', '20261113100000_add_mcp_create_lesson.sql', '20261113120000_add_mcp_update_card.sql', '20261113130000_add_mcp_practice_questions.sql', '20261113140000_add_mcp_cards_with_practice.sql', '20261113150000_track_practice_revision.sql'):
         shutil.copy2(repo / 'supabase/migrations' / name, migrations / name)
+    shutil.copy2(repo / 'supabase/tests/mcp_oauth_real_auth_fixture.sql', migrations / '20261113160000_oauth_test_fixture.sql')
+    shutil.copy2(repo / 'supabase/migrations/20261115130000_add_review_events.sql', migrations / '20261115130000_add_review_events.sql')
+    shutil.copy2(repo / 'supabase/audits/mcp_oauth_rls_candidate.sql', migrations / '20261115140000_oauth_candidate.sql')
     broker = root / 'broker'
     broker.mkdir()
     shutil.copytree(broker_source / 'src', broker / 'src')
@@ -74,7 +77,7 @@ try:
     log = (root / 'test.log').open('w')
     start_attempted = True
     subprocess.run([*cli, 'start', '--workdir', str(root), '-x', 'realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor'], env=task_env, check=True, stdout=log, stderr=log)
-    test_env = {**task_env, 'MEMQ_MCP_TEST_WORKDIR': str(root), 'MEMQ_BROKER_TEST_PORT': '19887', 'MEMQ_COORDINATED_TEST': '1', 'MEMQ_BOUND_REFRESH_TEST': '1'}
+    test_env = {**task_env, 'MEMQ_MCP_TEST_WORKDIR': str(root), 'MEMQ_BROKER_TEST_PORT': '19887', 'MEMQ_COORDINATED_TEST': '1', 'MEMQ_BOUND_REFRESH_TEST': '1', 'MEMQ_TEST_OAUTH_RLS': '1'}
     subprocess.run(['python3', str(root / 'test-local.py'), 'prepare'], cwd=broker, env=test_env, check=True, stdout=log, stderr=log)
     with (broker / '.dev.vars').open('a') as variables:
         variables.write('COORDINATED_LOCAL_TEST=true\nCOORDINATED_INDEX_LOCAL_TEST=true\nSESSION_ENCRYPTION_KEY=' + base64.urlsafe_b64encode(bytes(32)).decode().rstrip('=') + '\n')
@@ -92,6 +95,9 @@ try:
     else:
         raise RuntimeError('Local broker did not become ready')
     subprocess.run(['python3', str(root / 'test-local.py')], cwd=broker, env=test_env, check=True, stdout=log, stderr=log)
+    log.flush()
+    for line in (root / 'test.log').read_text().splitlines():
+        if line.startswith('AUTH_METADATA_AUDIT: '): print(line)
     print('Passed: isolated Auth, coordinated index, consent, CRUD, refresh and revocation.')
 finally:
     if worker and worker.poll() is None:
