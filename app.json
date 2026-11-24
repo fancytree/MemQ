@@ -13,7 +13,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
-      "buildNumber": "6",
+      "buildNumber": "7",
       "icon": {
         "light": "./assets/images/icon-ios-light.png",
         "dark": "./assets/images/icon-ios-dark.png",
@@ -30,7 +30,14 @@
       ],
       "expo-router",
       "expo-font",
-      "@react-native-community/datetimepicker"
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "./plugins/withSceneLifecycle"
     ],
     "experiments": {
       "typedRoutes": true

@@ -11,12 +11,16 @@ function routeFor(enabled) {
   let unexpected = 0;
   const jsx = (type, props) => ({ type, props });
   const colors = new Proxy({}, { get: () => '#000' });
+  // The screen is laid out from the design system's scales, read while its
+  // styles are built: any step of a scale is a number, any type style an object.
+  const steps = new Proxy({}, { get: () => 0 });
+  const styles = new Proxy({}, { get: () => ({}) });
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'expo-router': { Redirect, useFocusEffect: () => { unexpected++; } },
     '@/lib/mcp': { mcpEnabled: enabled, mcpBrokerUrl: 'https://example.test' },
-    '@/theme': { colors, fonts: colors, layout: colors },
-    '@/theme/colors': { homeColors: colors },
+    '@/theme': { colors, fonts: colors, layout: colors, space: steps, radius: steps, type: styles },
+    '@/theme/typography': { oneLine: (value) => value },
     'react-native': { StyleSheet: { create: (value) => value } },
   };
   const exports = {};

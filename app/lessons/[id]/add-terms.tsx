@@ -1,26 +1,35 @@
+import { Icon } from '@/components/ui/Icon';
+import { oneLine } from '@/theme/typography';
+import { Card } from '@/components/ui/Card';
+import { Field } from '@/components/ui/Field';
+import { OwnAiEntry } from '@/components/OwnAiEntry';
+import { ImportedCards } from '@/components/ImportedCards';
+import { Button } from '@/components/ui/Button';
+import { addPasted, asImported, cardReplyCount, parseImport, saveImport, type ImportedCard } from '@/lib/cardImport';
 import { ManualTermFields } from '@/components/ui/ManualTermFields';
-import { dialog } from '@/lib/dialog';
+import { confirmRemoveCard, dialog } from '@/lib/dialog';
 import { CloseButton, ConfirmButton } from '@/components/ui/RoundButtons';
 import { HomeAsset } from '@/components/HomeAsset';
 import { MascotRig, RIG_HAND_LINE } from '@/components/mascot/rig/MascotRig';
-import { homeColors } from '@/theme/colors';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { elevation as cardElevation } from '@/theme';
+import { space, radius, type } from '@/theme';
 import { layout } from '@/theme/spacing';
-import { ledge } from '@/theme/ledge';
 import { EdBase } from '@/components/EdBase';
 import { SectionLabel } from '@/components/SectionLabel';
 import { LanguageCardDetails, LanguageCardEditor } from '@/components/LanguageCardFields';
 import { useSubscription } from '@/context/SubscriptionContext';
-import { AI_LIMITS, getAIUsageCount, recordAIUsage } from '@/lib/aiUsage';
+import { CreditsLine } from '@/components/CreditsLine';
+import { canAfford } from '@/lib/aiCredits';
+import { AIRefused, callAI } from '@/lib/aiUsage';
+import { useCredits } from '@/lib/useCredits';
 import { clearCache } from '@/lib/cache';
 import { safeBack } from '@/lib/safeBack';
 import { supabase } from '@/lib/supabase';
 import { createPdfProcessingUrl } from '@/lib/pdfSignedUrl';
 import { LanguageCardData, hasLanguageData, languageDataFromLegacyExplanation, normalizeLanguageData } from '@/lib/languageCard';
 import { colors, fonts } from '@/theme';
-import { Feather } from '@expo/vector-icons';
+import { IconButton } from '@/components/ui/IconButton';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
@@ -101,10 +110,28 @@ export default function AddTermsScreen() {
   const [regeneratingCardId, setRegeneratingCardId] = useState<string | null>(null);
   const [generateDots, setGenerateDots] = useState('.');
   const [regenerateDots, setRegenerateDots] = useState('.');
-  const [genUsed, setGenUsed] = useState(0);
-  const GEN_LIMIT = AI_LIMITS.generate_terms.free; // 3
-  const genRemaining = Math.max(0, GEN_LIMIT - genUsed);
-  const genExhausted = !isPro && genRemaining === 0;
+  // What is left of the month's AI credits; a set of cards takes three (see app/create).
+  const { credits, refresh: refreshCredits, spend } = useCredits();
+  const genExhausted = !isPro && !canAfford(credits, 'lesson_generate');
+
+  /* A reply from their own AI, pasted into this box. It is already cards, so it
+   * is not sent to a model to be made into cards again — that would spend a
+   * generation and lose its questions — it is read on the device instead, and
+   * Generate is what reads it (see app/create), so a paste stays in the box to be
+   * seen before it turns into cards. The cards are then listed under the box
+   * (components/ImportedCards), and the box is given back empty. The lesson
+   * already is one kind or the other, so here the cards are saved as its kind
+   * whatever the reply calls itself. */
+  const [imported, setImported] = useState<ImportedCard[]>([]);
+
+  // The empty card for writing one by hand is folded to one line once there are
+  // cards from somewhere else, and never over something typed (see app/create).
+  const [manualOpen, setManualOpen] = useState(false);
+  const manualStarted = manualTerms.some((row) => row.saved || row.term.trim() || row.definition.trim() || row.explanation.trim());
+  const manualFolded = !manualOpen && !manualStarted && (imported.length > 0 || cards.length > 0);
+  // Put back as new once emptied this way, so it does not keep the height the
+  // pasted reply gave it (see app/create).
+  const [boxKey, setBoxKey] = useState(0);
   const isSingleTermEdit = !!termId;
 
   useEffect(() => {
@@ -120,6 +147,28 @@ export default function AddTermsScreen() {
       });
   }, [id]);
 
+  /* A "no" from the server, shown in its own words (lib/aiRefusal.ts). The limits
+   * live there now, so this is where running out is found out for certain: what
+   * the screen counted was only ever a guess at it. Returns whether it was one. */
+  const refused = (error: unknown): boolean => {
+    if (!(error instanceof AIRefused)) return false;
+    // Whatever the screen thought was left, the server has just said otherwise.
+    refreshCredits();
+    // Out of the free allowance: the one refusal that Pro answers.
+    if (error.code === 'quota' && !isPro) {
+      // Two ways on: pay, or let their own AI do the writing, which costs nothing
+      // and has no limit (app/import-cards.tsx).
+      dialog('That is all for now', error.message, [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Use my own AI', onPress: () => router.push(`/import-cards?lessonId=${id}` as never) },
+        { text: 'See Pro', onPress: () => void showPaywall() },
+      ]);
+    } else {
+      dialog('Not right now', error.message);
+    }
+    return true;
+  };
+
   const generate = () => {
     const run = async () => {
       if (loadingMode || modeLoadFailed) return;
@@ -127,17 +176,22 @@ export default function AddTermsScreen() {
         dialog('Tip', 'Please enter text or a topic first');
         return;
       }
+      // Already cards, so it is read here rather than sent: that spends nothing,
+      // which is why it comes before the credit check.
+      if (cardReplyCount(prompt)) {
+        const reply = parseImport(prompt);
+        setImported((listed) => addPasted(listed, reply));
+        setPrompt('');
+        setBoxKey((key) => key + 1);
+        return;
+      }
       if (genExhausted) { void showPaywall(); return; }
       setPhase('generating');
       try {
-        const { data: authData } = await supabase.auth.getUser();
-        const { data, error } = await supabase.functions.invoke(learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms', {
-          body: { type: 'topic', content: prompt.trim() },
-        });
-
-        if (error) {
-          throw new Error(error.message || 'Failed to generate terms');
-        }
+        const data = await callAI<{ results?: unknown }>(
+          learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
+          { type: 'topic', content: prompt.trim() }, 'Failed to generate cards',
+        );
 
         const results: Array<{ term: string; definition: string; explanation?: string; language_data?: LanguageCardData }> =
           Array.isArray(data?.results) ? data.results : [];
@@ -153,13 +207,10 @@ export default function AddTermsScreen() {
 
         setCards(nextCards);
         setPhase('done');
-        if (!isPro && authData.user) {
-          const ok = await recordAIUsage('generate_terms', authData.user.id);
-          if (ok) setGenUsed((prev) => prev + 1);
-        }
+        // The server counted it; this keeps the number on screen in step.
+        if (results.length) spend('lesson_generate');
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Something went wrong';
-        dialog('Error', message);
+        if (!refused(error)) dialog('Error', error instanceof Error ? error.message : 'Something went wrong');
         setPhase('idle');
       }
     };
@@ -181,7 +232,8 @@ export default function AddTermsScreen() {
 
   const handlePickPdfAndGenerate = async () => {
     if (loadingMode || modeLoadFailed) return;
-    if (genExhausted) { void showPaywall(); return; }
+    // Not gated on generated lessons: a PDF has an allowance of its own, and the
+    // server says when that one is used up.
     try {
       const picker = getDocumentPicker();
       if (!picker) {
@@ -219,23 +271,14 @@ export default function AddTermsScreen() {
       }
 
       const pdfUrl = await createPdfProcessingUrl(supabase.storage.from('pdfs'), fileName);
-      const { data, error } = await supabase.functions.invoke('process-file', {
-        body: { pdf_url: pdfUrl },
-      });
-      if (error) {
-        throw new Error(error.message || 'Failed to process file');
-      }
+      const data = await callAI<{ results?: unknown }>('process-file', { pdf_url: pdfUrl }, 'Failed to process file');
 
       const results: Array<{ term: string; definition: string; explanation?: string }> =
         Array.isArray(data?.results) ? data.results : [];
       applyGeneratedResults(results);
-      if (!isPro && authData.user) {
-        const ok = await recordAIUsage('generate_terms', authData.user.id);
-        if (ok) setGenUsed((prev) => prev + 1);
-      }
+      if (results.length) spend('pdf_process');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to process PDF';
-      dialog('Error', message);
+      if (!refused(error)) dialog('Error', error instanceof Error ? error.message : 'Failed to process PDF');
       setPhase('idle');
     }
   };
@@ -265,17 +308,6 @@ export default function AddTermsScreen() {
     return () => clearInterval(timer);
   }, [regeneratingCardId, generatingManualId]);
 
-  // Load this month's generate_terms usage count
-  useEffect(() => {
-    if (isPro) return;
-    void (async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const count = await getAIUsageCount('generate_terms', user.id);
-      setGenUsed(count);
-    })();
-  }, [isPro]);
-
   useEffect(() => {
     const loadEditingTerm = async () => {
       if (!termId) return;
@@ -287,7 +319,7 @@ export default function AddTermsScreen() {
           .eq('id', termId)
           .single();
         if (error || !data) {
-          dialog('Error', 'Failed to load term');
+          dialog('Error', 'Failed to load card');
           return;
         }
         const legacyLanguageData = languageDataFromLegacyExplanation(data.explanation);
@@ -368,6 +400,8 @@ export default function AddTermsScreen() {
     setManualTerms((prev) =>
       prev.map((row) => (row.id === rowId ? { ...row, editing: false } : row))
     );
+    // Cancel on a card nothing was typed into puts it away again (see manualFolded).
+    setManualOpen(false);
   };
 
   const handleManualDiscard = (rowId: string) => {
@@ -414,7 +448,7 @@ export default function AddTermsScreen() {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to regenerate';
-      dialog('Error', message);
+      if (!refused(error)) dialog('Error', message);
     } finally {
       setGeneratingManualId((prev) => (prev === rowId ? null : prev));
     }
@@ -447,7 +481,7 @@ export default function AddTermsScreen() {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to regenerate';
-      dialog('Error', message);
+      if (!refused(error)) dialog('Error', message);
     } finally {
       setRegeneratingCardId((prev) => (prev === cardNo ? null : prev));
     }
@@ -457,21 +491,18 @@ export default function AddTermsScreen() {
     term: string
   ): Promise<{ definition: string; explanation: string; languageData: LanguageCardData }> => {
     if (loadingMode || modeLoadFailed) throw new Error('Lesson mode is unavailable');
-    const { data, error } = await supabase.functions.invoke(learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms', {
-        body: {
-          type: 'topic',
-        content: term,
-        },
-      });
-
-      if (error) {
-      throw new Error(error.message || 'Failed to generate content');
-    }
+    // `purpose: 'card'` asks for the one card and is counted as one, not as a
+    // generated lesson.
+    const data = await callAI<{ results?: Array<{ definition?: string; explanation?: string; language_data?: unknown }> }>(
+      learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
+      { type: 'topic', content: term, purpose: 'card' }, 'Failed to generate content',
+    );
 
     const first = data?.results?.[0];
     if (!first || typeof first.definition !== 'string') {
       throw new Error('No generated result for this term');
     }
+    spend('card_fill');
 
           return {
       definition: first.definition || '',
@@ -506,7 +537,7 @@ export default function AddTermsScreen() {
           })
           .eq('id', termId);
         if (error) {
-          dialog('Error', `Failed to update term: ${error.message}`);
+          dialog('Error', `Failed to update card: ${error.message}`);
         return;
       }
         void clearCache('LESSON_DETAIL', id as string);
@@ -525,8 +556,20 @@ export default function AddTermsScreen() {
           explanation: (card.ex || '').trim() || null,
           language_data: learningMode === 'language' && card.languageData && hasLanguageData(card.languageData) ? card.languageData : null,
         }));
+      // Pasted in with their questions, which are saved with them.
+      const pastedTerms = imported.map((card) => {
+        const details = normalizeLanguageData(card.language_data);
+        return {
+          term: card.term,
+          definition: card.definition,
+          explanation: card.explanation || null,
+          language_data: learningMode === 'language' && hasLanguageData(details) ? details : null,
+          ...(card.questions.length ? { questions: card.questions } : {}),
+        };
+      });
 
       const allTerms = [
+        ...pastedTerms,
         ...validGeneratedTerms,
         ...validManualTerms.map((row) => ({
           term: row.term.trim(),
@@ -537,7 +580,18 @@ export default function AddTermsScreen() {
       ];
 
       if (allTerms.length === 0) {
-        dialog('Error', 'Please add at least one Term and Definition');
+        dialog('Error', 'Add at least one card first');
+        return;
+      }
+
+      // Cards that came with their own questions are saved with them, through the
+      // database functions the MCP endpoint uses (lib/cardImport): a card and its
+      // questions go in together or not at all. Those functions take the plain
+      // cards beside them too, so one call covers the lot.
+      if (allTerms.some((row) => 'questions' in row)) {
+        await saveImport(supabase as never, asImported(allTerms), { kind: 'existing', lesson_id: id as string, learning_mode: learningMode });
+        void clearCache('LESSON_DETAIL', id as string);
+        router.replace(`/lessons/${id}` as any);
         return;
       }
 
@@ -577,7 +631,7 @@ export default function AddTermsScreen() {
 
     return (
     <EdBase bottomInset={0} scroll={false}>
-      <LinearGradient pointerEvents="none" colors={[homeColors.gradientStart, homeColors.gradientBright, homeColors.canvas]} style={[styles.headerGradient, { top: -insets.top, height: insets.top + 150 }]} />
+      <LinearGradient pointerEvents="none" colors={[colors.limePale, colors.limeBright, colors.bg]} style={[styles.headerGradient, { top: -insets.top, height: insets.top + 150 }]} />
       {/* Two hills, not one: a single one ends on a straight horizontal edge partway
           down, which reads as the background stopping rather than as a landscape. */}
       <View pointerEvents="none" style={[styles.waveBack, { top: 113 - insets.top }]}>
@@ -589,8 +643,8 @@ export default function AddTermsScreen() {
       {/* Top bar */}
       <View style={styles.topbar}>
         <CloseButton onPress={handleCancel} label="Cancel" />
-        <Text style={styles.title}>{isSingleTermEdit ? 'Edit Term' : 'Add Terms'}</Text>
-        <ConfirmButton onPress={handleSave} label="Save terms"
+        <Text style={styles.title}>{isSingleTermEdit ? 'Edit Card' : 'New Cards'}</Text>
+        <ConfirmButton onPress={handleSave} label="Save cards"
           disabled={loadingMode || modeLoadFailed} busy={saving} />
         </View>
 
@@ -606,25 +660,19 @@ export default function AddTermsScreen() {
         mood={isGenerating ? 'thinking' : 'onboarding'}
         look={isGenerating ? PROMPT_GAZE : undefined}
         behind={(
-      <View style={[styles.promptBlock, { marginTop: CARD_LIFT, marginLeft: bleed, marginRight: bleed }]}>
-        <View style={{ paddingHorizontal: 18, paddingTop: 14, paddingBottom: 6 }}>
+      <Card pad="none" gap={0} style={[styles.promptBlock, { marginTop: CARD_LIFT, marginLeft: bleed, marginRight: bleed }]}>
+        <View style={{ paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[1] }}>
           <SectionLabel
-            style={{
-              marginBottom: 10,
-              fontSize: 12,
-              lineHeight: 15.4,
-              letterSpacing: -0.1,
-              fontFamily: fonts.medium,
-              fontWeight: '500',
-            }}
+            style={styles.promptHeading}
           >
             What do you want to learn?
           </SectionLabel>
           <TextInput accessibilityLabel="Type what you want to learn, paste text, or enter a topic."
+            key={boxKey}
             value={prompt}
             onChangeText={setPrompt}
             placeholder="Type what you want to learn, paste text, or enter a topic."
-            placeholderTextColor={homeColors.placeholder}
+            placeholderTextColor={colors.placeholder}
             multiline
             style={styles.textarea}
           />
@@ -638,7 +686,7 @@ export default function AddTermsScreen() {
             style={[styles.actionBtn, isGenerating && styles.actionDisabled]}
           >
             <View style={styles.actionLabelRow}>
-              <Feather name="paperclip" size={13} color={colors.muted} />
+              <Icon name="paperclip" size={13} color={colors.sub} />
               <Text style={styles.actionLabel}>Attach</Text>
             </View>
           </Pressable>
@@ -650,38 +698,43 @@ export default function AddTermsScreen() {
             <View style={styles.generateActionWrap}>
               {isGenerating ? (
                 <>
-                  <Text style={[styles.generateLabel, { color: colors.muted }]}>Generating</Text>
-                  <Text style={[styles.generateLabel, styles.generateDots, { color: colors.muted }]}>
+                  <Text style={[styles.generateLabel, { color: colors.sub }]}>Generating</Text>
+                  <Text style={[styles.generateLabel, styles.generateDots, { color: colors.sub }]}>
                     {generateDots}
                   </Text>
                 </>
               ) : genExhausted ? (
-                <Text style={[styles.generateLabel, { color: colors.muted }]}>🔒 Upgrade →</Text>
+                <Text style={[styles.generateLabel, { color: colors.sub }]}>🔒 Upgrade →</Text>
               ) : (
-                <Text style={[styles.generateLabel, { color: colors.accentText }]}>Generate →</Text>
+                <Text style={[styles.generateLabel, { color: colors.sub }]}>Generate →</Text>
               )}
             </View>
           </Pressable>
         </View>
-        {/* Quota hint — only shown to free users */}
-        {!isPro && (
+        {/* What is left of the month's AI credits (components/CreditsLine). */}
+        {credits && (credits.low || !credits.isPro) && (
           <View style={styles.quotaBar}>
-            {genExhausted ? (
-              <>
-                <Text style={styles.quotaBarText}>Monthly AI limit reached.</Text>
-                <Pressable accessibilityRole="button" onPress={() => void showPaywall()} style={styles.quotaUpgradeBtn}>
-                  <Text style={styles.quotaUpgradeBtnText}>Upgrade to Pro →</Text>
-                </Pressable>
-              </>
-            ) : (
-              <Text style={styles.quotaBarText}>
-                {genRemaining} AI generation{genRemaining !== 1 ? 's' : ''} left this month
-              </Text>
-            )}
+            <CreditsLine credits={credits} always onUpgrade={() => void showPaywall()} style={styles.quotaLine} />
           </View>
         )}
-        </View>
+        </Card>
       )} />
+
+      {/* The way with no limit (components/OwnAiEntry). Opened from here it adds
+          to this lesson rather than making a new one. */}
+      <View style={styles.ownAi}><OwnAiEntry lessonId={id} topic={prompt} /></View>
+
+      {/* What was pasted in from their own AI: short, and only removable. */}
+      {imported.length > 0 && (
+        <>
+          <View style={styles.genHead}>
+            <SectionLabel>{`Imported — ${imported.length} ${imported.length === 1 ? 'card' : 'cards'}`}</SectionLabel>
+          </View>
+          <View style={styles.importedList}>
+            <ImportedCards cards={imported} onRemove={(cardId) => setImported((listed) => listed.filter((card) => card.id !== cardId))} />
+          </View>
+        </>
+      )}
 
       {/* Nothing is said while the box is empty: the character is already watching
           it, and a heading over an empty dashed box only names the emptiness. */}
@@ -708,7 +761,14 @@ export default function AddTermsScreen() {
       ))}
 
       {/* Manual terms */}
-      <View style={styles.manualSection}>
+      {manualFolded && (
+        <View style={styles.manualOffer}>
+          <Button variant="quiet" size="sm" label="Add a card by hand"
+            icon={<Icon name="plus" size={16} color={colors.action} />}
+            onPress={() => setManualOpen(true)} />
+        </View>
+      )}
+      {!manualFolded && <View style={styles.manualSection}>
         <View style={styles.manualList}>
           {manualTerms.map((row, index) => (
             <ManualCard
@@ -739,7 +799,7 @@ export default function AddTermsScreen() {
                 } catch (error) {
                   const message =
                     error instanceof Error ? error.message : 'Failed to generate content';
-                  dialog('Error', message);
+                  if (!refused(error)) dialog('Error', message);
                   return null;
                 } finally {
                   setGeneratingManualId((prev) => (prev === row.id ? null : prev));
@@ -749,7 +809,7 @@ export default function AddTermsScreen() {
             />
           ))}
         </View>
-      </View>
+      </View>}
 
       <View style={{ height: 24 }} />
       </ScrollView>
@@ -757,12 +817,12 @@ export default function AddTermsScreen() {
 
       {loadingTerm && (
         <View style={styles.loadingWrap}>
-          <Text style={styles.loadingText}>Loading term...</Text>
+          <Text style={styles.loadingText}>Loading card...</Text>
                 </View>
                 )}
 
       {isSingleTermEdit && !loadingTerm && (
-        <ScrollView style={styles.singleEditWrap} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} style={styles.singleEditWrap} contentContainerStyle={{ paddingBottom: space[8] }} keyboardShouldPersistTaps="handled">
           <View style={styles.manualSection}>
             <View style={styles.manualList}>
               {manualTerms.map((row, index) => (
@@ -794,7 +854,7 @@ export default function AddTermsScreen() {
                     } catch (error) {
                       const message =
                         error instanceof Error ? error.message : 'Failed to generate content';
-                      dialog('Error', message);
+                      if (!refused(error)) dialog('Error', message);
                       return null;
                     } finally {
                       setGeneratingManualId((prev) => (prev === row.id ? null : prev));
@@ -863,67 +923,39 @@ function FullCard({
   };
 
     return (
-    <View style={styles.fullCard}>
+    <Card pad="none" gap={0} style={styles.fullCard}>
       <View style={[styles.fullCardHead, isEditing && styles.fullCardHeadEditing]}>
         <View style={{ flex: 1 }}>
-          <SectionLabel style={{ marginBottom: 4 }}>
+          <SectionLabel style={{ marginBottom: space[1] }}>
             Card {c.n} · {c.tag}
           </SectionLabel>
           {!isEditing && <Text style={styles.fullCardTitle}>{c.title}</Text>}
         </View>
           {!isEditing && (
-          <Pressable accessibilityRole="button" onPress={startEdit}>
-            <Text style={styles.editLink}>Edit</Text>
-          </Pressable>
+          <IconButton variant="quiet" size="sm" label={`Remove ${c.title}`}
+            onPress={() => confirmRemoveCard(c.title, onDiscard)}>
+            <Icon name="delete" size={18} color={colors.sub} />
+          </IconButton>
         )}
       </View>
-      <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+      <View style={styles.fullCardFace}>
         {isEditing ? (
               <View>
-            <View style={styles.manualInputGroup}>
-              <Text style={styles.manualInputLabel}>Term</Text>
-                          <TextInput accessibilityLabel="e.g. Renaissance"
-                style={styles.manualInput}
-                value={editTitle}
-                onChangeText={setEditTitle}
-                placeholder="e.g. Renaissance"
-                placeholderTextColor={colors.muted}
-                          />
-                        </View>
-
-            <View style={styles.manualInputGroup}>
-              <Text style={styles.manualInputLabel}>Definition</Text>
-                          <TextInput accessibilityLabel="e.g. Period of cultural revival in Europe"
-                style={[styles.manualInput, styles.manualTextarea]}
-                value={editBody}
-                onChangeText={setEditBody}
-                placeholder="e.g. Period of cultural revival in Europe"
-                placeholderTextColor={colors.muted}
-                            multiline
-                            textAlignVertical="top"
-                          />
-                        </View>
-
-            <View style={styles.manualInputGroup}>
-              <Text style={styles.manualInputLabel}>{isLanguage ? 'Usage note (optional)' : 'Explanation (Optional)'}</Text>
-                          <TextInput accessibilityLabel="Add context, examples, or usage notes"
-                style={[styles.manualInput, styles.manualTextarea]}
-                value={editEx}
-                onChangeText={setEditEx}
-                placeholder="Add context, examples, or usage notes"
-                placeholderTextColor={colors.muted}
-                            multiline
-                            textAlignVertical="top"
-                          />
-                        </View>
+            <Field label="Term" style={styles.manualInputGroup}
+              value={editTitle} onChangeText={setEditTitle} placeholder="e.g. Renaissance" />
+            <Field label="Definition" style={styles.manualInputGroup} multiline
+              value={editBody} onChangeText={setEditBody} placeholder="e.g. Period of cultural revival in Europe" />
+            <Field label={isLanguage ? 'Usage note (optional)' : 'Explanation (Optional)'}
+              style={styles.manualInputGroup} multiline
+              value={editEx} onChangeText={setEditEx} placeholder="Add context, examples, or usage notes" />
             {isLanguage && <LanguageCardEditor value={editLanguage} onChange={setEditLanguage} term={editTitle} />}
                       </View>
         ) : (
-          c.body && <Text style={styles.fullCardBody}>{c.body}</Text>
+          c.body && <View style={styles.meaning}><Text style={styles.fullCardBody}>{c.body}</Text></View>
         )}
         {!isEditing && c.ex && (
           <View style={styles.exBlock}>
-            <SectionLabel style={{ marginBottom: 5 }}>{isLanguage ? 'Usage note' : 'Explanation'}</SectionLabel>
+            <SectionLabel style={{ marginBottom: space[1] }}>{isLanguage ? 'Usage note' : 'Explanation'}</SectionLabel>
             <Text style={styles.exText}>{c.ex}</Text>
               </View>
                     )}
@@ -946,8 +978,8 @@ function FullCard({
                     style={[
                       styles.manualCardActionLabel,
                       isSave
-                        ? { color: colors.accentText, fontFamily: fonts.bold }
-                        : { color: colors.muted },
+                        ? { color: colors.sub, fontFamily: fonts.bold }
+                        : { color: colors.sub },
                     ]}
                   >
                     {isSave ? 'Save' : 'Cancel'}
@@ -955,24 +987,24 @@ function FullCard({
                 </Pressable>
               );
             })
-          : (['discard', 'regen'] as const).map((key, j, arr) => {
+          : (['edit', 'regen'] as const).map((key, j, arr) => {
               const isRegen = key === 'regen';
-              const label = key === 'discard' ? 'Discard' : isRegenerating ? `Regenerating${regenerateDots}` : 'Regenerate';
+              const label = key === 'edit' ? 'Edit' : isRegenerating ? `Regenerating${regenerateDots}` : 'Regenerate';
               return (
                 <Pressable accessibilityRole="button"
                   key={key}
-                  onPress={key === 'discard' ? onDiscard : onRegenerate}
+                  onPress={key === 'edit' ? startEdit : onRegenerate}
                   disabled={isRegenerating}
                   style={[
                     styles.fullCardAction,
-                    j < arr.length - 1 && { borderRightWidth: 1, borderRightColor: colors.border },
+                    j < arr.length - 1 && { borderRightWidth: 1, borderRightColor: colors.line },
                     isRegenerating && isRegen && { opacity: 0.6 },
                   ]}
                 >
                   <Text
                     style={[
                       styles.fullCardActionLabel,
-                      { color: isRegen ? colors.accentText : colors.muted, fontWeight: isRegen ? '700' : '400' },
+                      { color: isRegen ? colors.sub : colors.sub, fontWeight: isRegen ? '700' : '400' },
                     ]}
                   >
                     {label}
@@ -981,7 +1013,7 @@ function FullCard({
               );
             })}
               </View>
-    </View>
+    </Card>
   );
 }
 
@@ -1069,23 +1101,26 @@ function ManualCard({
   };
 
     return (
-    <View style={styles.manualCard}>
+    <Card pad="none" gap={0} style={styles.manualCard}>
       {shouldRenderHeader && (
         <View style={styles.manualCardHead}>
           <View style={{ flex: 1 }}>
             {!hideManualMeta && (
-              <SectionLabel style={{ marginBottom: 0 }}>Card M{index + 1} · Manual</SectionLabel>
+              <SectionLabel style={{ marginBottom: space[0] }}>Card M{index + 1} · Manual</SectionLabel>
             )}
             {row.saved && !row.editing && <Text style={styles.manualSavedTitle}>{row.term}</Text>}
                   </View>
           {row.saved && !row.editing ? (
-            <Pressable accessibilityRole="button" onPress={onEdit}>
-              <Text style={styles.editLink}>Edit</Text>
-            </Pressable>
+            <IconButton variant="quiet" size="sm" label={`Remove ${row.term}`}
+              onPress={() => confirmRemoveCard(row.term, onDiscard)}>
+              <Icon name="delete" size={18} color={colors.sub} />
+            </IconButton>
           ) : !hideDeleteButton && !disableDelete ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Remove draft card" onPress={onDelete} hitSlop={10} style={styles.manualRemoveBtn}>
-              <Feather name="x" size={18} color={colors.muted} />
-            </Pressable>
+            <IconButton variant="quiet" size="sm" label="Remove draft card"
+              onPress={() => (row.term.trim() || row.definition.trim() || row.explanation.trim()
+                ? confirmRemoveCard(row.term.trim(), onDelete) : onDelete())}>
+              <Icon name="close" size={18} color={colors.sub} />
+            </IconButton>
           ) : null}
                       </View>
                     )}
@@ -1093,10 +1128,10 @@ function ManualCard({
       <View style={styles.manualCardBody}>
         {row.saved && !row.editing ? (
           <>
-            <Text style={styles.fullCardBody}>{row.definition}</Text>
+            <View style={styles.meaning}><Text style={styles.fullCardBody}>{row.definition}</Text></View>
             {!!row.explanation && (
               <View style={styles.exBlock}>
-                <SectionLabel style={{ marginBottom: 5 }}>{isLanguage ? 'Usage note' : 'Explanation'}</SectionLabel>
+                <SectionLabel style={{ marginBottom: space[1] }}>{isLanguage ? 'Usage note' : 'Explanation'}</SectionLabel>
                 <Text style={styles.exText}>{row.explanation}</Text>
           </View>
           )}
@@ -1116,34 +1151,34 @@ function ManualCard({
       {!hideInlineEditActions && (!row.saved || row.editing) ? (
         <View style={styles.manualCardActions}>
           <Pressable accessibilityRole="button" style={styles.manualCardAction} onPress={handleCancelEdit}>
-            <Text style={[styles.manualCardActionLabel, { color: colors.muted }]}>Cancel</Text>
+            <Text style={[styles.manualCardActionLabel, { color: colors.sub }]}>Cancel</Text>
           </Pressable>
           <Pressable accessibilityRole="button" style={[styles.manualCardAction, styles.manualCardActionBorder]} onPress={handleSaveEdit}>
-            <Text style={[styles.manualCardActionLabel, { color: colors.accentText, fontFamily: fonts.bold }]}>
+            <Text style={[styles.manualCardActionLabel, { color: colors.sub, fontFamily: fonts.bold }]}>
               Save
                     </Text>
           </Pressable>
                       </View>
                     ) : (
         <View style={styles.fullCardActions}>
-          {(['discard', 'regen'] as const).map((key, j, arr) => {
+          {(['edit', 'regen'] as const).map((key, j, arr) => {
             const isRegen = key === 'regen';
-            const label = key === 'discard' ? 'Discard' : isGenerating ? `Regenerating${regenerateDots}` : 'Regenerate';
+            const label = key === 'edit' ? 'Edit' : isGenerating ? `Regenerating${regenerateDots}` : 'Regenerate';
             return (
               <Pressable accessibilityRole="button"
                 key={key}
-                onPress={key === 'discard' ? onDiscard : onRegenerate}
+                onPress={key === 'edit' ? onEdit : onRegenerate}
                 disabled={isGenerating}
                     style={[
                   styles.fullCardAction,
-                  j < arr.length - 1 && { borderRightWidth: 1, borderRightColor: colors.border },
+                  j < arr.length - 1 && { borderRightWidth: 1, borderRightColor: colors.line },
                   isGenerating && isRegen && { opacity: 0.6 },
                 ]}
               >
                 <Text
                   style={[
                     styles.fullCardActionLabel,
-                    { color: isRegen ? colors.accentText : colors.muted, fontWeight: isRegen ? '700' : '400' },
+                    { color: isRegen ? colors.sub : colors.sub, fontWeight: isRegen ? '700' : '400' },
                   ]}
                 >
                   {label}
@@ -1153,21 +1188,16 @@ function ManualCard({
           })}
             </View>
           )}
-                </View>
+                </Card>
   );
 }
-
-/** The lip every raised surface here carries, drawn as a solid offset rather than a
- *  blur: in a palette with no shadows that band is the only depth there is. The same
- *  helper New Lesson uses, since these two screens are the same card twice. */
-const lip = (depth: number) => ({ boxShadow: `0px ${depth}px 0px ${homeColors.border}` });
 
 const styles = StyleSheet.create({
   headerGradient: { position: 'absolute', left: 0, right: 0 },
   topbar: {
     paddingHorizontal: layout.screenInline,
-    paddingTop: 20,
-    paddingBottom: 16,
+    paddingTop: space[5],
+    paddingBottom: space[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1177,7 +1207,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   contentScrollBody: {
-    paddingBottom: 24,
+    paddingBottom: space[6],
   },
   loadingWrap: {
     flex: 1,
@@ -1185,78 +1215,72 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   loadingText: {
-    fontSize: 13,
-    color: colors.muted,
-    fontFamily: fonts.medium,
+    ...type.caption,
+    color: colors.sub,
   },
   singleEditWrap: {
     flex: 1,
-    paddingTop: 8,
+    paddingTop: space[2],
   },
-  title: { fontSize: 23, lineHeight: 32, color: homeColors.deep, fontFamily: fonts.display, position: 'absolute', left: 0, right: 0, textAlign: 'center', pointerEvents: 'none' },
+  title: { ...oneLine(type.page), color: colors.sub, position: 'absolute', left: 0, right: 0, textAlign: 'center', pointerEvents: 'none' },
 
   perch: { alignSelf: 'center' },
   waveBack: { position: 'absolute', left: -19 },
   waveFront: { position: 'absolute', left: -19 },
   promptBlock: {
-    marginHorizontal: layout.screenInline, marginTop: 8, marginBottom: 8,
-    backgroundColor: homeColors.white, borderRadius: 28, ...lip(ledge.raised),
+    marginHorizontal: layout.screenInline, marginTop: space[2], marginBottom: space[2],
   },
-  textarea: {
-    minHeight: 76,
-    fontSize: 16,
-    lineHeight: 24,
+  // The question above the box is the screen's instruction, so it is set as one.
+  // At 12 points it sat under the placeholder it was meant to introduce.
+  promptHeading: {
+    ...type.body, fontFamily: fonts.semibold,
+    marginBottom: space[2],
     letterSpacing: -0.1,
     color: colors.text,
-    fontFamily: fonts.regular,
-    fontWeight: '400',
-    padding: 0,
+  },
+  // Grows up to about six lines, then scrolls inside itself (see app/create).
+  textarea: {
+    ...type.body,
+    minHeight: 76,
+    maxHeight: 148,
+    letterSpacing: -0.1,
+    color: colors.text,
+    padding: space[0],
   },
   promptActions: {
     flexDirection: 'row',
     alignItems: 'center',
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.line,
   },
-  actionBtn: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 12 },
+  actionBtn: { minHeight: 44, paddingHorizontal: space[3], paddingVertical: space[3] },
   actionDisabled: { opacity: 0.5 },
   generateActionWrap: { flexDirection: 'row', alignItems: 'center' },
   generateDots: { width: 32, textAlign: 'left', flexShrink: 0 },
   quotaBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 14, paddingVertical: 8,
-    borderTopWidth: 1, borderTopColor: colors.border,
+    paddingHorizontal: space[3], paddingVertical: space[2],
+    borderTopWidth: 1, borderTopColor: colors.line,
     backgroundColor: colors.bg,
   },
-  quotaBarText: {
-    fontSize: 12, lineHeight: 15, color: colors.muted,
-    fontFamily: fonts.regular, fontWeight: '400',
-  },
-  quotaUpgradeBtn: { minHeight: 44, paddingVertical: 2, paddingHorizontal: 4 },
-  quotaUpgradeBtnText: {
-    fontSize: 12, lineHeight: 15, color: colors.action,
-    fontFamily: fonts.bold, fontWeight: '700',
-  },
-  actionLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quotaLine: { flex: 1 },
+  // Its own side margin: on this page each block pads itself.
+  ownAi: { paddingHorizontal: layout.screenInline, paddingTop: space[4] },
+  importedList: { paddingHorizontal: layout.screenInline, paddingTop: space[2] },
+  actionLabelRow: { flexDirection: 'row', alignItems: 'center', gap: space[1] },
   actionLabel: {
-    fontSize: 12,
-    lineHeight: 16.8,
-    color: colors.muted,
+    ...type.caption, fontFamily: fonts.bold,
+    color: colors.sub,
     letterSpacing: 0.5,
-    fontWeight: '700',
-    fontFamily: fonts.bold,
   },
   generateLabel: {
-    fontSize: 14,
-    lineHeight: 19.6,
-    fontWeight: '700',
-    fontFamily: fonts.bold,
+    ...type.small, fontFamily: fonts.bold,
   },
 
   genHead: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 2,
+    paddingHorizontal: space[4],
+    paddingTop: space[4],
+    paddingBottom: space.hair,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1265,161 +1289,118 @@ const styles = StyleSheet.create({
   skeletonCard: {
     backgroundColor: colors.surf,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    padding: 16,
-    marginBottom: 6,
+    borderColor: colors.line,
+    borderRadius: radius.sm,
+    padding: space[4],
+    marginBottom: space[1],
   },
-  skeletonBar: { height: 8, backgroundColor: colors.dim, borderRadius: 2, opacity: 0.5 },
+  skeletonBar: { height: 8, backgroundColor: colors.line, borderRadius: radius.sm, opacity: 0.5 },
 
-  fullCard: {
-    marginHorizontal: layout.screenInline,
-    marginTop: 8,
-    backgroundColor: colors.surf,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...cardElevation.card, },
+  fullCard: { marginHorizontal: layout.screenInline, marginTop: space[2] },
+  // The measures every card on these two screens is drawn to; the one they came
+  // from is components/ImportedCards, and app/create holds the same set.
   fullCardHead: {
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingHorizontal: space[4],
+    paddingTop: space[4],
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
+  fullCardFace: { paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[4] },
+  /* What the card means, on the panel a card keeps for what is inside it. */
+  meaning: { borderRadius: radius.md, backgroundColor: colors.panel, paddingHorizontal: space[3], paddingVertical: space[3] },
   fullCardHeadEditing: {
     flexDirection: 'column',
     alignItems: 'stretch',
   },
   fullCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: -0.3,
-    lineHeight: 20,
+    ...type.body, fontFamily: fonts.semibold,
     color: colors.text,
-    fontFamily: fonts.bold,
   },
-  editLink: { fontSize: 12, color: colors.action, fontWeight: '600', marginLeft: 10, fontFamily: fonts.semibold },
+  editLink: { ...type.caption, fontFamily: fonts.semibold, color: colors.action, marginLeft: space[2] },
 
-  fullCardBody: { fontSize: 13, color: colors.sub, lineHeight: 21, marginBottom: 12, fontFamily: fonts.regular },
+  fullCardBody: { ...type.small, color: colors.sub },
   exBlock: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    backgroundColor: colors.bg,
+    borderRadius: radius.md,
+    paddingHorizontal: space[3],
+    paddingVertical: space[3],
+    backgroundColor: colors.panel,
+    marginTop: space[3],
   },
-  exText: { fontSize: 12, color: colors.sub, lineHeight: 19, fontFamily: fonts.utility },
+  exText: { ...type.caption, fontFamily: fonts.utility, color: colors.sub },
 
-  fullCardActions: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.border },
-  fullCardAction: { flex: 1, paddingVertical: 15, alignItems: 'center' },
-  fullCardActionLabel: { fontSize: 16, fontFamily: fonts.medium },
+  fullCardActions: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.line },
+  fullCardAction: { flex: 1, paddingVertical: space[4], alignItems: 'center' },
+  fullCardActionLabel: { ...type.body, fontFamily: fonts.medium },
 
   manualSection: {
-    marginTop: 8,
+    marginTop: space[2],
     marginHorizontal: layout.screenInline,
   },
+  manualOffer: { marginTop: space[3], alignItems: 'center' },
   manualSectionHead: {
-    marginBottom: 10,
+    marginBottom: space[2],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
   manualList: {
-    gap: 8,
+    gap: space[2],
   },
-  manualCard: {
-    backgroundColor: colors.surf,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...cardElevation.card, },
+  manualCard: {},
   manualCardHead: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: space[4],
+    paddingTop: space[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
   manualSavedTitle: {
-    marginTop: 4,
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: -0.3,
-    lineHeight: 20,
+    ...type.body, fontFamily: fonts.semibold,
+    marginTop: space[1],
     color: colors.text,
-    fontFamily: fonts.bold,
   },
   manualCardBody: {
-    padding: 20,
+    paddingHorizontal: space[4],
+    paddingTop: space[3],
+    paddingBottom: space[4],
   },
   manualCardActions: {
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.line,
     flexDirection: 'row',
   },
   manualCardAction: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 15,
+    paddingVertical: space[4],
   },
   manualCardActionBorder: {
     borderLeftWidth: 1,
-    borderLeftColor: colors.border,
+    borderLeftColor: colors.line,
   },
   manualCardActionLabel: {
-    fontSize: 16,
-    fontFamily: fonts.medium,
+    ...type.body, fontFamily: fonts.medium,
   },
   manualCardIndex: {
-    fontSize: 12,
-    color: colors.accentText,
-    fontFamily: fonts.bold,
+    ...type.caption, fontFamily: fonts.bold,
+    color: colors.sub,
   },
-  manualRemoveBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: homeColors.nav },
   manualInputGroup: {
-    marginBottom: 10,
+    marginBottom: space[2],
   },
   manualInputLabelRow: {
-    marginBottom: 6,
+    marginBottom: space[1],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  manualInputLabel: {
-    fontSize: 12,
-    lineHeight: 15.4,
-    color: colors.muted,
-    letterSpacing: -0.1,
-    fontFamily: fonts.medium,
   },
   manualGenerateButtonDisabled: {
     opacity: 0.5,
   },
   manualGenerateButtonText: {
-    fontSize: 12,
-    lineHeight: 17,
+    ...type.caption, fontFamily: fonts.bold,
     color: colors.action,
-    fontFamily: fonts.bold,
-  },
-  manualInput: { minHeight: 44,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    backgroundColor: homeColors.nav,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.text,
-    fontFamily: fonts.regular,
-  },
-  manualTextarea: {
-    minHeight: 62,
-    textAlignVertical: 'top',
   },
 });
 
