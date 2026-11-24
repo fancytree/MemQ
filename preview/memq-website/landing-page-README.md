@@ -83,4 +83,31 @@ The `oauth/` pages are local authorization prototypes. Their presence here does 
 
 Before publishing, compare this preview with the existing website source, verify asset and link paths on the target host, and check desktop and mobile layouts. A local preview or copied source is not evidence that the public website has been deployed.
 
+## Public website handoff
+
+The following paths, relative to this directory, are the public-site files needed by the current landing, help and policy pages. Preserve their relative paths when preparing the host update:
+
+```text
+index.html
+help-center.html
+privacy-policy.html
+terms-of-service.html
+site.css
+site.js
+secondary.css
+mascot-rig.js
+components/navbar.html
+components/navbar.css
+components/footer.html
+components/footer.css
+components/load-components.js
+img/current/today-demo.png
+img/current/flame.svg
+img/current/happy.svg
+```
+
+The `oauth/` directory is an experimental local prototype and is **not** part of this public-site handoff. Keep the existing host's unrelated files and routing intact; this list is not an instruction to delete them. The site still needs desktop and mobile visual checks and target-host verification before it is ready to publish.
+
 Local source audit, 2026-11-15: the five standalone HTML pages have no missing relative files or fragment targets, and `node scripts/build-website-mascot.cjs --check` confirms the landing-page mascot matches the app rig. This does not verify links or rendering on the eventual host, the responsive layout, or live deployment.
+
+Local content comparison, 2026-11-16: the text inside `main-content` on the privacy-policy and terms pages matches the repository’s `preview/website-original` copy. This is a comparison with that local copy, not with the live website or legal review.
