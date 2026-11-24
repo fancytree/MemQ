@@ -18,7 +18,7 @@ while [ "$ready" -lt 3 ]; do
   if [ "$count" -gt 60 ]; then echo 'Database did not start' >&2; exit 1; fi
   sleep 1
 done
-for sql in supabase/tests/mcp_fixture.sql supabase/migrations/20261113100000_add_mcp_create_lesson.sql supabase/migrations/20261113120000_add_mcp_update_card.sql supabase/migrations/20261113130000_add_mcp_practice_questions.sql supabase/migrations/20261113140000_add_mcp_cards_with_practice.sql supabase/tests/mcp_revision_backfill_fixture.sql supabase/migrations/20261113150000_track_practice_revision.sql supabase/tests/mcp_revision_backfill_test.sql supabase/tests/mcp_database.sql; do
+for sql in supabase/tests/mcp_fixture.sql supabase/migrations/20261113100000_add_mcp_create_lesson.sql supabase/migrations/20261113120000_add_mcp_update_card.sql supabase/migrations/20261113130000_add_mcp_practice_questions.sql supabase/migrations/20261113140000_add_mcp_cards_with_practice.sql supabase/tests/mcp_revision_backfill_fixture.sql supabase/migrations/20261113150000_track_practice_revision.sql supabase/tests/mcp_revision_backfill_test.sql supabase/tests/mcp_database.sql supabase/migrations/20261124100000_add_mcp_replace_practice.sql supabase/tests/mcp_replace_practice_test.sql; do
   docker exec -i "$name" psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres < "$sql"
 done
 ./scripts/test-mcp-revision-race.sh "$name"

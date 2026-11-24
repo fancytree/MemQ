@@ -1,0 +1,218 @@
+import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
+import { createMemqServer, VIEW_MIME, viewUri, type MemqViews } from './tools.ts';
+
+function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
+
+const lesson = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
+const foreign = '0b1c2d3e-4f50-4a61-8b72-9c83d4e5f607';
+const french = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+const moka = 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e';
+const frenchNow = 'c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f';
+const mokaNow = 'd4e5f6a7-b8c9-4d0e-9f2a-3b4c5d6e7f80';
+const before = 'e5f6a7b8-c9d0-4e1f-a03b-4c5d6e7f8091';
+
+type Card = { id: string; term: string; definition: string; explanation: string | null; language_data: unknown; content_revision: string; questions: Array<{ source_revision: string }> };
+
+/** One lesson of user-a's with two cards. French press was edited after its
+ *  questions were written; Moka pot's questions are current. */
+function backend(options: { mode?: 'knowledge' | 'language'; cards?: Card[] } = {}) {
+  const cards: Card[] = options.cards ?? [
+    { id: french, term: 'French press', definition: 'Coarse grounds steeped four minutes, then pressed.', explanation: null, language_data: null, content_revision: frenchNow, questions: [{ source_revision: before }] },
+    { id: moka, term: 'Moka pot', definition: 'Steam pressure pushes water up through the grounds.', explanation: null, language_data: null, content_revision: mokaNow, questions: [{ source_revision: mokaNow }] },
+  ];
+  const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const touched: string[] = [];
+  const client = {
+    rpc: (name: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ name, args });
+      return Promise.resolve({ data: { ok: true }, error: null });
+    },
+    from(table: string) {
+      const filters: Record<string, unknown> = {};
+      let within: string[] | null = null;
+      const rows = () => {
+        if (table === 'lessons') return filters.id === lesson && filters.user_id === 'user-a' ? [{ id: lesson, name: 'Coffee brewing methods', learning_mode: options.mode ?? 'knowledge' }] : [];
+        if (filters.lesson_id !== lesson) return [];
+        return cards.filter((card) => (filters.id === undefined || card.id === filters.id) && (!within || within.includes(card.id)));
+      };
+      const q = {
+        select() { return q; },
+        eq(key: string, value: unknown) { filters[key] = value; return q; },
+        in(_key: string, values: string[]) { within = values; return q; },
+        order() { return q; },
+        range(start: number, end: number) { return Promise.resolve({ data: rows().slice(start, end + 1), error: null }); },
+        maybeSingle() { return Promise.resolve({ data: rows()[0] ?? null, error: null }); },
+        update() { touched.push(`update ${table}`); return q; },
+        delete() { touched.push(`delete ${table}`); return q; },
+        insert() { touched.push(`insert ${table}`); return { select: () => Promise.resolve({ data: [], error: null }) }; },
+        // A filtered read with no terminal call, as `.in()` is used.
+        then(resolve: (value: { data: unknown; error: null }) => void) { resolve({ data: rows(), error: null }); },
+      };
+      return q;
+    },
+  } as unknown as SupabaseClient;
+  /** Nothing was written: no RPC, and no insert, update or delete on any table. */
+  const untouched = () => rpcCalls.length === 0 && touched.length === 0;
+  return { client, rpcCalls, untouched };
+}
+
+async function send(client: SupabaseClient, method: string, params: unknown, views?: MemqViews) {
+  const handler = createMcpHandler(() => createMemqServer(client, 'user-a', views));
+  const response = await handler.fetch(new Request('http://localhost/mcp', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  }));
+  const text = await response.text();
+  const json = text.trimStart().startsWith('{') ? text : (text.split('\n').find((line) => line.startsWith('data: ')) ?? '').slice(6);
+  return JSON.parse(json) as { result?: Record<string, unknown>; error?: { message: string } };
+}
+async function call(client: SupabaseClient, name: string, args: unknown) {
+  const reply = await send(client, 'tools/call', { name, arguments: args });
+  const result = (reply.result ?? {}) as { content?: Array<{ text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+  return { text: result.content?.[0]?.text ?? reply.error?.message ?? '', view: result.structuredContent, failed: !!result.isError || !!reply.error };
+}
+
+const choice = { question_type: 'mcq', question_text: 'How is a siphon brewed?', options: ['Vapour pressure', 'Cold steeping', 'A paper cone', 'A metal basket', 'A cloth bag'], correct_answer: 'Vapour pressure' };
+const recall = { question_type: 'fill_blank', question_text: 'What moves the water up in a siphon?', correct_answer: 'Vapour pressure' };
+const siphon = { term: 'Siphon', definition: 'Vapour pressure moves water up, then a vacuum draws it back.', questions: [choice, recall] };
+
+Deno.test('a draft for a new lesson writes nothing and keeps the cards out of what the model reads', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'draft_cards', { name: 'Coffee at home', cards: [siphon] });
+  assert(!reply.failed && fake.untouched(), `a draft must not write: ${reply.text}`);
+  const told = JSON.parse(reply.text);
+  assert(told.saved === false && told.drafted === 1, reply.text);
+  assert(!reply.text.includes('vacuum'), 'the model was handed back the cards it wrote');
+  const view = reply.view as { target: { kind: string; name: string; learning_mode: string }; cards: Array<{ id: string; term: string; already_in_lesson: boolean; questions: unknown[] }> };
+  assert(view.target.kind === 'new' && view.target.name === 'Coffee at home' && view.target.learning_mode === 'knowledge', JSON.stringify(view.target));
+  assert(view.cards.length === 1 && view.cards[0].id === 'd1' && view.cards[0].questions.length === 2 && !view.cards[0].already_in_lesson, JSON.stringify(view.cards));
+});
+
+Deno.test('a draft for a lesson they have marks what it would repeat, whatever the capitals', async () => {
+  const fake = backend();
+  const again = { ...siphon, term: 'french PRESS' };
+  const reply = await call(fake.client, 'draft_cards', { lesson_id: lesson, cards: [siphon, again] });
+  assert(!reply.failed && fake.untouched(), reply.text);
+  const told = JSON.parse(reply.text);
+  assert(Array.isArray(told.already_in_lesson) && told.already_in_lesson.length === 1 && told.already_in_lesson[0] === 'french PRESS', reply.text);
+  assert(told.next.includes('add_cards_with_practice'), 'a text-only host was not told how to save into the lesson');
+  const view = reply.view as { target: { kind: string; lesson_name: string }; cards: Array<{ already_in_lesson: boolean }> };
+  assert(view.target.kind === 'existing' && view.target.lesson_name === 'Coffee brewing methods', JSON.stringify(view.target));
+  assert(view.cards[0].already_in_lesson === false && view.cards[1].already_in_lesson === true, JSON.stringify(view.cards));
+});
+
+Deno.test('a draft needs exactly one place to go, an owned lesson, and details that fit its kind', async () => {
+  const fake = backend();
+  assert((await call(fake.client, 'draft_cards', { cards: [siphon] })).failed, 'a draft with nowhere to go was accepted');
+  assert((await call(fake.client, 'draft_cards', { lesson_id: lesson, name: 'Both', cards: [siphon] })).failed, 'a draft with two places to go was accepted');
+  const elsewhere = await call(fake.client, 'draft_cards', { lesson_id: foreign, cards: [siphon] });
+  assert(elsewhere.failed && elsewhere.text.includes('not accessible'), elsewhere.text);
+  const worded = { ...siphon, language_data: { language_code: 'it-IT' } };
+  const mismatch = await call(fake.client, 'draft_cards', { lesson_id: lesson, cards: [worded] });
+  assert(mismatch.failed && mismatch.text.includes('require a language lesson'), mismatch.text);
+  assert(fake.untouched(), 'a refused draft wrote something');
+});
+
+Deno.test('a proposed edit shows the card as it is beside what would change, and saves nothing', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'draft_card_edit', { lesson_id: lesson, card_id: french, definition: 'Coarse grounds steeped four minutes, then pressed with a mesh plunger.', questions: [choice, recall] });
+  assert(!reply.failed && fake.untouched(), reply.text);
+  const view = reply.view as { card: { term: string; definition: string }; changes: Record<string, unknown>; questions: unknown[] };
+  assert(view.card.term === 'French press' && view.card.definition.endsWith('then pressed.'), JSON.stringify(view.card));
+  assert(Object.keys(view.changes).join() === 'definition' && view.questions.length === 2, JSON.stringify(view.changes));
+  const nothing = await call(fake.client, 'draft_card_edit', { lesson_id: lesson, card_id: french, questions: [choice, recall] });
+  assert(nothing.failed, 'an edit that changes nothing was accepted');
+});
+
+Deno.test('an edit is saved with its questions in one call', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'update_card_with_practice', { lesson_id: lesson, card_id: french, term: 'French press (cafetière)', questions: [choice, recall] });
+  assert(!reply.failed && fake.rpcCalls.length === 1 && fake.rpcCalls[0].name === 'mcp_update_card_with_practice', reply.text);
+  const sent = fake.rpcCalls[0].args as { p_changes: Record<string, unknown>; p_questions: unknown[] };
+  assert(Object.keys(sent.p_changes).join() === 'term' && sent.p_questions.length === 2, JSON.stringify(sent));
+});
+
+Deno.test('only cards with no current question are listed as needing them', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'list_cards_needing_questions', { lesson_id: lesson });
+  const told = JSON.parse(reply.text) as { cards: Array<Record<string, unknown>> };
+  assert(told.cards.length === 1 && told.cards[0].id === french && told.cards[0].content_revision === frenchNow, reply.text);
+  assert(!('questions' in told.cards[0]), 'the listing carried the questions it was judged by');
+});
+
+Deno.test('a question update is shown for cards as they read now, and refused for a card that has moved on', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'draft_question_update', { lesson_id: lesson, cards: [{ card_id: french, card_revision: frenchNow, questions: [choice, recall] }] });
+  assert(!reply.failed && fake.untouched(), reply.text);
+  const view = reply.view as { lesson: { name: string }; cards: Array<{ term: string; definition: string; questions: unknown[] }> };
+  assert(view.cards.length === 1 && view.cards[0].term === 'French press' && view.cards[0].questions.length === 2, JSON.stringify(view));
+  const late = await call(fake.client, 'draft_question_update', { lesson_id: lesson, cards: [{ card_id: french, card_revision: before, questions: [choice, recall] }] });
+  assert(late.failed && late.text.includes('changed'), late.text);
+  const twice = await call(fake.client, 'draft_question_update', { lesson_id: lesson, cards: [{ card_id: french, card_revision: frenchNow, questions: [choice, recall] }, { card_id: french, card_revision: frenchNow, questions: [choice, recall] }] });
+  assert(twice.failed, 'one card was accepted twice in a batch');
+});
+
+Deno.test('nothing to update is only said when it is true', async () => {
+  const waiting = backend();
+  const early = await call(waiting.client, 'draft_question_update', { lesson_id: lesson, cards: [] });
+  assert(early.failed && early.text.includes('1 cards'), early.text);
+  const settled = backend({ cards: [{ id: moka, term: 'Moka pot', definition: 'Steam pressure.', explanation: null, language_data: null, content_revision: mokaNow, questions: [{ source_revision: mokaNow }] }] });
+  const reply = await call(settled.client, 'draft_question_update', { lesson_id: lesson, cards: [] });
+  assert(!reply.failed && JSON.parse(reply.text).up_to_date === true, reply.text);
+  const view = reply.view as { lesson: { name: string }; cards: unknown[] };
+  assert(view.cards.length === 0 && view.lesson.name === 'Coffee brewing methods', JSON.stringify(view));
+});
+
+Deno.test('questions are replaced for a whole batch in one call', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'replace_card_questions', { lesson_id: lesson, cards: [{ card_id: french, card_revision: frenchNow, questions: [choice, recall] }] });
+  assert(!reply.failed && fake.rpcCalls.length === 1 && fake.rpcCalls[0].name === 'mcp_replace_card_questions', reply.text);
+  assert((await call(fake.client, 'replace_card_questions', { lesson_id: lesson, cards: [] })).failed, 'an empty replacement was accepted');
+});
+
+Deno.test('asking before a deletion names what would go and deletes nothing', async () => {
+  const fake = backend();
+  const whole = await call(fake.client, 'confirm_delete', { lesson_id: lesson });
+  assert(!whole.failed && (whole.view as { kind: string }).kind === 'lesson' && JSON.parse(whole.text).deleted === false, whole.text);
+  const one = await call(fake.client, 'confirm_delete', { lesson_id: lesson, card_id: moka });
+  const view = one.view as { kind: string; card: { term: string } };
+  assert(!one.failed && view.kind === 'card' && view.card.term === 'Moka pot', one.text);
+  assert((await call(fake.client, 'confirm_delete', { lesson_id: foreign })).failed, 'a foreign lesson was offered for deletion');
+  assert(fake.untouched(), 'asking deleted something');
+});
+
+type Listed = { name: string; annotations?: { readOnlyHint?: boolean }; _meta?: { ui?: { resourceUri?: string; visibility?: string[] } } };
+
+Deno.test('without views every tool is offered to the model and nothing points at a page', async () => {
+  const fake = backend();
+  const tools = (await send(fake.client, 'tools/list', {})).result?.tools as Listed[];
+  assert(tools.length === 21, `expected 21 tools, saw ${tools.length}`);
+  assert(tools.every((tool) => !tool._meta?.ui), 'a tool was tied to a view that does not exist');
+});
+
+Deno.test('with views, drafts carry their page and whatever writes is left to the view', async () => {
+  const fake = backend();
+  const views: MemqViews = { 'card-drafts': '<!doctype html><title>drafts</title>', 'card-edit': '<!doctype html>', 'question-update': '<!doctype html>', 'delete-confirm': '<!doctype html>' };
+  const tools = (await send(fake.client, 'tools/list', {}, views)).result?.tools as Listed[];
+  const by = new Map(tools.map((tool) => [tool.name, tool]));
+  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the draft does not name its page');
+  assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm'), 'the confirmation does not name its page');
+  for (const tool of tools) {
+    const writes = tool.annotations?.readOnlyHint !== true;
+    const forViewOnly = tool._meta?.ui?.visibility?.join() === 'app';
+    assert(writes === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes is offered to the model' : 'only reads is hidden from it'}`);
+  }
+  const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string; mimeType: string }>;
+  assert(listed.length === 4 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));
+  const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts') }, views)).result?.contents as Array<{ text: string; mimeType: string }>;
+  assert(page[0].mimeType === VIEW_MIME && page[0].text.includes('<title>drafts</title>'), JSON.stringify(page));
+});
+
+Deno.test('a view is only promised where its page was supplied', async () => {
+  const fake = backend();
+  const tools = (await send(fake.client, 'tools/list', {}, { 'card-drafts': '<!doctype html>' })).result?.tools as Listed[];
+  const by = new Map(tools.map((tool) => [tool.name, tool]));
+  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the supplied page was not tied to its tool');
+  assert(!by.get('confirm_delete')?._meta?.ui?.resourceUri, 'a tool was tied to a page nobody supplied');
+});
