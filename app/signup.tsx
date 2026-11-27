@@ -82,7 +82,6 @@ const PERCH_AT = 0.69;
 const INK_OFFSET = RIG_INK_OFFSET;
 
 const CARD_LIFT = -(1 - (HAND_LINE + 7 / 256)) * PERCH_MASCOT;
-const SOCIAL_MASCOT = 54;
 
 const SUBSCRIPTION_REFRESH_TIMEOUT_MS = 4000;
 
@@ -384,9 +383,10 @@ export default function SignUpScreen() {
             <LedgePressable accessibilityRole="button" accessibilityLabel="Sign in with Google"
               style={styles.social} onPress={handleGoogleSignIn} disabled={busy}>
               <View style={styles.socialFace}>
-                {oauthLoading === 'google'
-                  ? <MascotRig width={SOCIAL_MASCOT} mood="thinking" />
-                  : <FontAwesome5 name="google" size={20} color={colors.google} />}
+                {/* The logo stays while signing in: the provider's own sheet is what
+                    answers the tap, and a mascot inside a 56-point button read as
+                    the button turning into something else. */}
+                <FontAwesome5 name="google" size={20} color={colors.google} />
               </View>
             </LedgePressable>
 
@@ -394,9 +394,7 @@ export default function SignUpScreen() {
               <LedgePressable accessibilityRole="button" accessibilityLabel="Sign in with Apple"
                 style={styles.social} onPress={handleAppleSignIn} disabled={busy}>
                 <View style={styles.socialFace}>
-                  {oauthLoading === 'apple'
-                    ? <MascotRig width={SOCIAL_MASCOT} mood="thinking" />
-                    : <FontAwesome5 name="apple" size={22} color={colors.text} />}
+                  <FontAwesome5 name="apple" size={22} color={colors.text} />
                 </View>
               </LedgePressable>
             )}
