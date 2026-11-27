@@ -15,11 +15,12 @@ import { layout } from '@/theme/spacing';
 import { EdBase } from '@/components/EdBase';
 import { clearCache } from '@/lib/cache';
 import {
-  clearPendingTerms, getPendingLearningMode, getPendingSource, getPendingTerms, lessonFromSource,
+  clearPendingTerms, getPendingLearningMode, getPendingTerms, suggestedLesson,
 } from '@/lib/createStore';
 import { supabase } from '@/lib/supabase';
 import { asImported, saveImport } from '@/lib/cardImport';
 import { notHeld } from '@/lib/lessonMatch';
+import { LESSON_DESCRIPTION_MAX, lessonNameLength, typeLessonDescription } from '@/lib/lessonName';
 import type { LessonChoice } from '@/lib/chatDrafts';
 import { LessonNameField } from '@/components/LessonNameField';
 import { VoiceChoice } from '@/components/VoiceChoice';
@@ -62,7 +63,7 @@ export default function CreateNameScreen() {
   // Opened with a suggestion rather than two empty boxes: the person already said
   // what they wanted to learn one screen ago, or picked a file that says it. Both
   // stay editable, and a wrong guess costs a keystroke.
-  const [suggested] = useState(() => lessonFromSource(getPendingSource()));
+  const [suggested] = useState(suggestedLesson);
   const [lessonName, setLessonName] = useState(suggested.name);
   const [description, setDescription] = useState(suggested.description);
   // Chosen on the previous screen and carried here with the cards. This page only
@@ -271,9 +272,10 @@ export default function CreateNameScreen() {
             />
 
             {!existing && <Field label="Description"
+              count={{ used: lessonNameLength(description), max: LESSON_DESCRIPTION_MAX }}
               accessibilityLabel="Enter description (optional)"
               value={description}
-              onChangeText={setDescription}
+              onChangeText={(value) => setDescription(typeLessonDescription(value, description))}
               placeholder="Enter description (optional)"
               multiline
               style={styles.inputGroup}

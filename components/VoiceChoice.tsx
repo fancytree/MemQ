@@ -12,6 +12,11 @@
  * Pressing a name says something in that voice, in this lesson's language. A
  * name means nothing until it is heard — and the same name is somebody else in
  * another language, so it has to be heard here.
+ *
+ * A lesson's settings ask it as a row of the settings list (components/MenuItem)
+ * that opens its names in place, the way the app's settings page asks for a
+ * daily goal: `label` is then that row, given the name now chosen, and
+ * `collapsed` hides the names until the row is opened.
  */
 
 import { Chip } from '@/components/ui/Chip';
@@ -23,7 +28,7 @@ import { space } from '@/theme';
 import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-export function VoiceChoice({ language, value, onChange, sample, label, style }: {
+export function VoiceChoice({ language, value, onChange, sample, label, collapsed = false, rowStyle, style }: {
   /** The lesson's main language (lib/languageCard.ts: mainLanguage). Absent
    *  where its cards do not say: all four are offered, in voices that work the
    *  language out. */
@@ -34,7 +39,10 @@ export function VoiceChoice({ language, value, onChange, sample, label, style }:
   sample?: { text: string; languageCode?: string };
   /** The heading, where the page draws its headings another way than a form
    *  does. It is drawn in here so that it goes when the choice does. */
-  label?: ReactNode;
+  label?: ReactNode | ((chosen: string) => ReactNode);
+  /** Only the label: the names stay hidden until it is opened. */
+  collapsed?: boolean;
+  rowStyle?: StyleProp<ViewStyle>;
   style?: StyleProp<ViewStyle>;
 }) {
   const { speak } = useSpeech();
@@ -54,8 +62,8 @@ export function VoiceChoice({ language, value, onChange, sample, label, style }:
 
   return (
     <View style={style}>
-      {label ?? <FieldLabel>Voice</FieldLabel>}
-      <View style={styles.row} accessibilityRole="radiogroup">
+      {typeof label === 'function' ? label(lit ? VOICE_NAME[lit] : '') : label ?? <FieldLabel>Voice</FieldLabel>}
+      {!collapsed && <View style={[styles.row, rowStyle]} accessibilityRole="radiogroup">
         {offered.map((option) => (
           <Chip key={option} label={VOICE_NAME[option]} selected={lit === option}
             accessibilityLabel={`${VOICE_NAME[option]}, ${VOICE_KIND[option]}`}
@@ -65,7 +73,7 @@ export function VoiceChoice({ language, value, onChange, sample, label, style }:
               if (sample?.text.trim()) void speak(sample.text, { languageCode: sample.languageCode ?? language, voice: option });
             }} />
         ))}
-      </View>
+      </View>}
     </View>
   );
 }

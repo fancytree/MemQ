@@ -9,13 +9,18 @@
  * password, clearing a value. Everything else a `TextInput` takes is passed
  * straight through.
  *
+ * `count` is for a box with a length limit: "42/60" at the right of the label,
+ * from the first character typed, so the limit is known before it is reached
+ * rather than discovered when the keys stop working. At the limit it turns red.
+ * The box itself does the stopping; this only says where the end is.
+ *
  * `FieldLabel` and `fieldWell` are for the one thing shaped like a field that is
  * not one: a row that opens a picker rather than taking a cursor. It should look
  * like its neighbours, so it is drawn from the same tokens instead of a copy of
  * them.
  */
 
-import { componentTokens, colors, fonts, hairline } from '@/theme';
+import { componentTokens, colors, fonts, hairline, type } from '@/theme';
 import { oneLine } from '@/theme/typography';
 import type { ReactNode, Ref } from 'react';
 import {
@@ -35,21 +40,29 @@ type FieldProps = Omit<TextInputProps, 'style'> & {
   error?: string;
   /** Inside the well, on the right. */
   trailing?: ReactNode;
+  /** How much of a length limit is used, in whatever units the box counts. */
+  count?: { used: number; max: number };
   /** Reaches the TextInput, for a screen that focuses or clears it itself. */
   ref?: Ref<TextInput>;
   style?: StyleProp<ViewStyle>;
 };
 
 export function Field({
-  label, labelAction, hint, error, trailing, multiline, style,
+  label, labelAction, hint, error, trailing, count, multiline, style,
   accessibilityLabel, ref, ...input
 }: FieldProps) {
   return (
     <View style={[styles.group, style]}>
-      {(label || labelAction) && (
+      {(label || labelAction || !!count?.used) && (
         <View style={styles.labelRow}>
-          {!!label && <FieldLabel>{label}</FieldLabel>}
+          {label ? <FieldLabel>{label}</FieldLabel> : <View />}
           {labelAction}
+          {!!count?.used && (
+            <Text style={[styles.count, count.used >= count.max && styles.full]}
+              accessibilityLabel={count.used >= count.max ? 'Length limit reached' : `${count.used} of ${count.max}`}>
+              {Math.min(count.used, count.max)}/{count.max}
+            </Text>
+          )}
         </View>
       )}
       <View style={[styles.well, multiline && styles.tall, !!error && styles.wrong]}>
@@ -96,6 +109,10 @@ const styles = StyleSheet.create({
   inputTall: { lineHeight: token.text.lineHeight, minHeight: token.multilineMinHeight - token.paddingVertical * 2 },
   hint: { ...componentTokens.field.label, color: colors.faint },
   error: { ...componentTokens.field.label, fontFamily: fonts.medium, color: colors.red },
+  // A step below the label, in the regular weight: a note on the box, not a
+  // second heading beside the first.
+  count: { ...type.caption, fontFamily: fonts.regular, color: colors.faint, fontVariant: ['tabular-nums'] },
+  full: { fontFamily: fonts.medium, color: colors.red },
 });
 
 /** The label on its own, and the well on its own, for the one row that is shaped

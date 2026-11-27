@@ -36,6 +36,7 @@ import { parseComponentProps, type ChatComponentName } from './chatComponents.ts
 import { CHAT_TOOLS, type ChatMode } from './chatModes.ts';
 import { TOPIC_MAX, type DraftCard, type DraftLessonArgs, type DraftResult } from './draftLesson.ts';
 import { resolveLesson, type KnownLesson, type Shelf } from './chatLessons.ts';
+import { clipLessonDescription, clipLessonName, LESSON_DESCRIPTION_MAX, LESSON_NAME_MAX } from './lessonName.ts';
 
 export type ToolResult =
   | { kind: 'data'; value: unknown }
@@ -97,8 +98,8 @@ const draftCardsInput = z.object({
   lesson: lessonArg.optional()
     .describe('Handle of the lesson on their list these belong in, when one clearly fits. Omit for a new lesson.'),
   new_lesson: z.object({
-    name: z.string().trim().min(1).max(80).describe('Short, like a title.'),
-    description: z.string().trim().max(200).optional().describe('One line on what it covers.'),
+    name: z.string().trim().min(1).max(LESSON_NAME_MAX * 2).describe(`A title: at most ${LESSON_NAME_MAX} letters, or ${LESSON_NAME_MAX / 2} Chinese, Japanese or Korean characters.`),
+    description: z.string().trim().max(LESSON_DESCRIPTION_MAX * 2).optional().describe(`One line on what it covers: at most ${LESSON_DESCRIPTION_MAX} letters, or ${LESSON_DESCRIPTION_MAX / 2} Chinese, Japanese or Korean characters.`),
   }).strict().optional()
     .describe('When no lesson on their list fits.'),
 }).strict();
@@ -198,8 +199,8 @@ function draftCards(deps: ToolsetDeps): ChatTool {
         ? { kind: 'existing' as const, lesson_id: existing.id, lesson_name: existing.name, ...(existing.learning_mode ? { learning_mode: existing.learning_mode } : {}) }
         : {
             kind: 'new' as const,
-            name: asked.new_lesson?.name ?? titleFrom(asked.topic),
-            ...(asked.new_lesson?.description ? { description: asked.new_lesson.description } : {}),
+            name: clipLessonName(asked.new_lesson?.name ?? titleFrom(asked.topic)),
+            ...(asked.new_lesson?.description ? { description: clipLessonDescription(asked.new_lesson.description) } : {}),
             learning_mode: mode,
           };
 

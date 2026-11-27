@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/Card';
-import { LanguageBadge } from '@/components/LanguageBadge';
 import { LessonCover } from '@/components/LessonCover';
+import { LanguageBadge } from '@/components/LanguageBadge';
 import { dialog } from '@/lib/dialog';
 import { fonts } from '@/theme/typography';
 import { HomeAsset } from '@/components/HomeAsset';
@@ -539,11 +539,10 @@ export default function LessonDetailScreen() {
             <View style={styles.identityHeading}><LessonCover id={lesson.id} mode={lesson.learning_mode} coverStyle={lesson.cover_style} width={72} height={72} />
             <View style={styles.titleCopy}>
               <View style={styles.titleRow}>
-                <Text accessibilityRole="header" style={styles.lessonTitle}>{lesson.name}</Text>
-                {lesson.learning_mode === 'language' && <LanguageBadge labelled />}
+                <Text accessibilityRole="header" style={styles.lessonTitle}>{lesson.name}{lesson.learning_mode === 'language' && <>{'\u00A0'}<LanguageBadge labelled /></>}</Text>
               </View>
             </View></View>
-            {!!lesson.description && <Text style={styles.lessonDescription}>{lesson.description}</Text>}
+            {!!lesson.description && <Text style={styles.lessonDescription} numberOfLines={6}>{lesson.description}</Text>}
           </View>
           {/* The same picture of where the cards stand as the You page draws for all
               of them: how many are mastered, and the rest by stage. */}
@@ -640,10 +639,12 @@ const styles = StyleSheet.create({
   scrollView: { flex: 1 },
   scrollContent: { paddingHorizontal: layout.screenInline, paddingTop: space[3], gap: space[6] },
   identity: { gap: space[3] },
-  identityHeading: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
+  // Top-aligned: the title is shown whole and can run to three lines, and the
+  // cover belongs at its first line, not floating at the middle of the block.
+  identityHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: space[3] },
   titleCopy: { gap: space[1], flex: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
-  lessonTitle: { ...type.title, color: colors.sub, flexShrink: 1 },
+  lessonTitle: { ...type.page, color: colors.sub, flexShrink: 1 },
   lessonMetadata: { ...type.caption, color: colors.sub },
   lessonDescription: { ...type.small, color: colors.sub },
   stageBlock: { gap: space[3] },

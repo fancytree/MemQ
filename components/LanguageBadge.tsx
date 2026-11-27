@@ -6,6 +6,14 @@
  * pale grey band under a purple sticker. Depth here is the same colour with the
  * light taken out of it, so the lip is the action's own shell, and it is a real
  * layer rather than a shadow.
+ *
+ * It goes inside the title's Text, after the last word, so it reads as the end
+ * of the title and moves with it when the title wraps. It is joined to that word
+ * by a no-break space, so it never wraps onto a line of its own. Set beside the title as
+ * a separate box it took width from the title and floated at whatever height the
+ * title's lines left it; stuck on the cover's corner it looked added on. The
+ * cover's symbol (a globe, a language code) cannot say it alone: the person can
+ * change the cover.
  */
 
 import { colors } from '@/theme/colors';
@@ -15,17 +23,17 @@ import { radius } from '@/theme/spacing';
 import { Icon } from '@/components/ui/Icon';
 import { StyleSheet, View } from 'react-native';
 
-const SIZE = 22;
-
-export function LanguageBadge({ labelled = false }: {
+export function LanguageBadge({ labelled = false, size = 22 }: {
   /** In a list the lesson's title already says it; on its own page it does not. */
   labelled?: boolean;
+  /** Edge of the sticker: about the cap height of the title it ends. */
+  size?: number;
 }) {
   return (
-    <View style={styles.shell}
+    <View style={[styles.shell, { width: size, height: size }]}
       accessible={labelled} accessibilityLabel={labelled ? 'Language learning' : undefined}>
       <View style={styles.face}>
-        <Icon name="globe" size={16} color={colors.onAction} />
+        <Icon name="globe" size={Math.round(size * 0.72)} color={colors.onAction} />
       </View>
     </View>
   );
@@ -33,7 +41,7 @@ export function LanguageBadge({ labelled = false }: {
 
 const styles = StyleSheet.create({
   shell: {
-    width: SIZE, height: SIZE, borderRadius: radius.sm,
+    borderRadius: radius.sm,
     backgroundColor: componentTokens.button.primary.shell,
     paddingBottom: ledge.control,
     transform: [{ rotate: '-8deg' }],

@@ -100,7 +100,7 @@ export function Dialog({
               the way out of the dialog off the bottom of the screen. */}
           <ScrollView showsVerticalScrollIndicator={false} bounces={false} style={styles.copyScroll} contentContainerStyle={styles.copy}>
             <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-            {!!subject && <Text style={styles.subject}>{subject}</Text>}
+            {!!subject && <Text style={styles.subject} numberOfLines={2}>{subject}</Text>}
             {!!message && <Text style={styles.message}>{message}</Text>}
           </ScrollView>
           {children}

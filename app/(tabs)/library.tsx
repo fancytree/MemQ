@@ -1,8 +1,8 @@
 import { oneLine } from '@/theme/typography';
 import { componentTokens } from '@/theme';
-import { LanguageBadge } from '@/components/LanguageBadge';
 import { Card } from '@/components/ui/Card';
 import { LessonCover } from '@/components/LessonCover';
+import { LanguageBadge } from '@/components/LanguageBadge';
 import { deadlineLeft } from '@/lib/studyPlan';
 import { HomeAsset } from '@/components/HomeAsset';
 import { Icon } from '@/components/ui/Icon';
@@ -403,7 +403,7 @@ function LessonCard({ lesson, order = 0, visit = 0 }: { lesson: LessonSummary; o
   const left = deadlineLeft(lesson.deadline);
   return <LedgePressable accessibilityRole="button" accessibilityLabel={`${lesson.title}.${lesson.learningMode === 'language' ? ' Language lesson.' : ''} ${standing(lesson)}.${left ? ` ${left.text}.` : ''} ${lesson.pct} percent mastered.`} accessibilityHint="Opens lesson details" onPress={() => router.push(`/lessons/${lesson.id}`)} unstable_pressDelay={SCROLL_GRACE_MS} style={styles.cardBase}>
     <View style={styles.cardFace}>
-      <View style={styles.cardHeading}><LessonCover id={lesson.id} mode={lesson.learningMode} coverStyle={lesson.coverStyle} width={56} height={56} /><View style={styles.cardCopy}><View style={styles.titleRow}><Text numberOfLines={2} style={styles.cardTitle}>{lesson.title}</Text>{lesson.learningMode === 'language' && <LanguageBadge />}</View>{!!lesson.sub && <Text numberOfLines={2} style={styles.description}>{lesson.sub}</Text>}</View><HomeAsset name="chevron" /></View>
+      <View style={styles.cardHeading}><LessonCover id={lesson.id} mode={lesson.learningMode} coverStyle={lesson.coverStyle} width={56} height={56} /><View style={styles.cardCopy}><View style={styles.titleRow}><Text numberOfLines={2} style={styles.cardTitle}>{lesson.title}{lesson.learningMode === 'language' && <>{'\u00A0'}<LanguageBadge size={18} /></>}</Text></View>{!!lesson.sub && <Text numberOfLines={2} style={styles.description}>{lesson.sub}</Text>}</View><View style={styles.chevronLine}><HomeAsset name="chevron" /></View></View>
       <View style={styles.cardBottom}>
         <Text numberOfLines={1} style={styles.cardLead}>{standing(lesson)}</Text>
         {left ? <Text style={[styles.cardDeadline, left.past && styles.cardDeadlinePast]}>{left.text}</Text> : null}
@@ -442,7 +442,11 @@ const styles = StyleSheet.create({
   // a LedgePressable — it presses flat, and the press has to drive both layers.
   cardBase: { marginHorizontal: layout.screenInline, borderRadius: card.radius.lg, backgroundColor: card.shell, paddingBottom: card.lip },
   cardFace: { borderRadius: card.radius.lg, backgroundColor: card.face, padding: card.pad.md, gap: card.gap },
-  cardHeading: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
+  // Top-aligned: cover, title and arrow start on one line. Centred, they drifted
+  // apart as soon as a title wrapped or a description sat under it.
+  cardHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: space[3] },
+  // The arrow centred on the title's first line, not on the whole block.
+  chevronLine: { height: type.heading.lineHeight, justifyContent: 'center' },
   cardCopy: { flex: 1, gap: space[1] },
   cardTitle: { ...type.heading, fontFamily: fonts.display, flexShrink: 1, color: colors.text },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space[2] },

@@ -44,6 +44,7 @@ import { Card } from '@/components/ui/Card';
 import { LessonNameField } from '@/components/LessonNameField';
 import { Field } from '@/components/ui/Field';
 import { clearCache } from '@/lib/cache';
+import { clipLessonDescription, LESSON_DESCRIPTION_MAX, lessonNameLength, typeLessonDescription } from '@/lib/lessonName';
 import {
   readLessonTarget, saveDrafts,
   type DraftTarget, type LessonChoice, type SaveResult,
@@ -81,7 +82,7 @@ export function LessonTarget({ raw }: { raw: unknown }) {
       ? { id: asked.target.lesson_id, name: asked.target.lesson_name, learning_mode: asked.target.learning_mode ?? null }
       : null
   ));
-  const [blurb, setBlurb] = useState(() => (asked?.target.kind === 'new' ? asked.target.description ?? '' : ''));
+  const [blurb, setBlurb] = useState(() => (asked?.target.kind === 'new' ? clipLessonDescription(asked.target.description ?? '') : ''));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<SaveResult | null>(() => done?.saved ?? null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -152,10 +153,10 @@ export function LessonTarget({ raw }: { raw: unknown }) {
         <Field
           label="What it is about"
           value={blurb}
-          onChangeText={setBlurb}
+          count={{ used: lessonNameLength(blurb), max: LESSON_DESCRIPTION_MAX }}
+          onChangeText={(value) => setBlurb(typeLessonDescription(value, blurb))}
           placeholder="Optional"
           multiline
-          maxLength={2000}
         />
       )}
 
