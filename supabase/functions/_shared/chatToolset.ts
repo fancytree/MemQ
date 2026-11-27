@@ -92,6 +92,8 @@ const draftCardsInput = z.object({
     .describe('language for words and phrases of a language being learned; knowledge for everything else.'),
   card_count: z.number().int().min(1).max(50).optional()
     .describe('Only when they asked for a number.'),
+  explain_in: z.string().trim().min(2).max(40).optional()
+    .describe('The language the definitions and explanations are written in, by name, like English or 中文: the one they asked for if they asked ("explain in English", "解释用中文"), otherwise the language they are writing to you in. Never the language being learned unless they asked for that. Always set it.'),
   lesson: lessonArg.optional()
     .describe('Handle of the lesson on their list these belong in, when one clearly fits. Omit for a new lesson.'),
   new_lesson: z.object({
@@ -173,7 +175,7 @@ function draftCards(deps: ToolsetDeps): ChatTool {
 
       let drafted: DraftResult;
       try {
-        drafted = await deps.draft({ topic: asked.topic, learning_mode: mode, card_count: asked.card_count });
+        drafted = await deps.draft({ topic: asked.topic, learning_mode: mode, card_count: asked.card_count, explain_in: asked.explain_in });
       } catch (error) {
         return { kind: 'say', text: error instanceof Error ? error.message : 'Could not draft cards just now. Try again in a moment.' };
       }
