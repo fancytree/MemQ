@@ -25,6 +25,7 @@ import { supabase } from '@/lib/supabase';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation } from 'expo-router/react-navigation';
 import * as FileSystem from 'expo-file-system';
+import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -1005,8 +1006,11 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
           </Card>
         </View>
 
-        {/* Version */}
-        <Text style={styles.versionText}>Version 1.0.0</Text>
+        {/* The version this build was made as, from app.json: it said 1.0.0
+            whatever had been shipped. */}
+        {!!Constants.expoConfig?.version && (
+          <Text style={styles.versionText}>Version {Constants.expoConfig.version}</Text>
+        )}
       </ScrollView>
 
       {/* When to be reminded. */}
