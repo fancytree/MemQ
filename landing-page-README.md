@@ -2,6 +2,8 @@
 
 This folder contains the static website preview. Serve it from an HTTP server and open `index.html`; the support and policy pages load shared navigation and footer components and should not be checked via a `file://` URL.
 
+The support and policy pages also embed fallback copies of the shared navigation and footer, so those links remain available when scripts or component fetches fail. When editing either component, update the matching fallback markup in all three pages as well. The help center shows all FAQ answers and hides its script-dependent search when JavaScript is unavailable.
+
 The home page uses `site.css` and `site.js`, Geist and Oswald, the current lime and purple palette, and the Today screen capture in `img/current/today-demo.png`. The capture uses example course content. Animations respect the visitor's reduced-motion setting, and page content remains available without JavaScript.
 
 ## Stylesheets and markup travel together
@@ -13,6 +15,28 @@ here sends no `Cache-Control`, so browsers keep one for a long time: the hero la
 its two mascot drawings out one above the other down the whole page that way. The
 second drawing is also `hidden` in the markup and only revealed once the rule that
 stacks it is present, so the worst case is one face and no swap rather than that.
+
+## Symbols are drawn, not typed
+
+The star, the arrows, the tick and the rest live in `glyphs.css`, one masked shape
+each: `<i class="g g-star"></i>`, or the two classes on an element that held nothing
+but the symbol. It takes its size from `font-size` and its colour from `color`, as
+the character it replaced did. Typed, several of them (`✳`, `↗`) are emoji on a
+phone: a green or blue tile where the page meant a purple star. Do not type a
+symbol into any page, the shared navigation and footer included.
+
+`glyphs.css` is linked before each page's own stylesheet, so a page's rule about an
+element (`.spark-a{display:none}` on phones) still beats the glyph's own `display`.
+
+## The page's own colour is the phone's status bar
+
+Safari on iPhone fills the strip behind the clock with the `background-color` of
+`body`, nothing else: a colour on `html` or a `theme-color` meta does not move it
+on iOS 26 (the meta is still there for older Safari and for Chrome). So `body` is
+`#f3ffa6`, the colour every page starts with at its top edge, and what sits below
+is given its own cream: `main` on the home page, the long gradient on the others.
+The hero fades to exactly that colour along its top, or its slanted gradient would
+show a seam on the right. Change the top colour in all of those places together.
 
 ## Keeping it current
 
@@ -80,3 +104,5 @@ why it is generated now.
 The `oauth/` pages are local authorization prototypes. Their presence here does not mean the MCP service or authorization flow is deployed or ready for production. See `docs/mcp/README.md` in the MemQ repository for the current testing and release limitations.
 
 Before publishing, compare this preview with the existing website source, verify asset and link paths on the target host, and check desktop and mobile layouts. A local preview or copied source is not evidence that the public website has been deployed.
+
+Local source audit, 2026-11-15: the five standalone HTML pages have no missing relative files or fragment targets, and `node scripts/build-website-mascot.cjs --check` confirms the landing-page mascot matches the app rig. This does not verify links or rendering on the eventual host, the responsive layout, or live deployment.
