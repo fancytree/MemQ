@@ -25,6 +25,7 @@ import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardLift } from '@/lib/useKeyboardLift';
 import { Button } from '@/components/ui/Button';
 import { LedgePressable } from '@/components/ui/LedgePressable';
 import {
@@ -627,12 +628,14 @@ export default function LoginScreen() {
   // to the width of the content column it would have had on its own.
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const lift = useKeyboardLift();
   const cardBleed = -((screenWidth - layout.screenInline * 2) - PERCH_MASCOT) / 2;
   const perchShift = screenWidth * (PERCH_AT - 0.5);
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      // iOS lifts the form itself, and only the form (lib/useKeyboardLift.ts).
+      behavior={Platform.OS === 'ios' ? undefined : 'height'}
       style={styles.container}>
       <LoadingScreen visible={busy} />
       <LinearGradient pointerEvents="none"
@@ -642,6 +645,7 @@ export default function LoginScreen() {
       <Flow name="waveFront" style={styles.waveFront} seconds={9} shiftX={15} shiftY={-20} />
       <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 16 }]}
+        onScrollEndDrag={lift.remeasure} onMomentumScrollEnd={lift.remeasure}
         keyboardShouldPersistTaps="handled">
         <View style={styles.content}>
           <View style={styles.hero}>
@@ -655,6 +659,9 @@ export default function LoginScreen() {
           {/* Calm: one face, no blink, no wink. What moves is the tail and the
               eyes — a face that keeps changing above a form is something to watch
               instead of something to fill in. */}
+          {/* Everything from here down rises to clear the keyboard, far enough to
+              show the button and no further. The wordmark above stays where it is. */}
+          <Animated.View style={[styles.form, lift.style]} onLayout={lift.remeasure}>
           <MascotRig width={PERCH_MASCOT}
             mood={busy ? 'thinking' : 'onboarding'}
             calm
@@ -708,7 +715,9 @@ export default function LoginScreen() {
               </Card>
             )} />
 
-          <Button size="xl" label="Sign In" onPress={signIn} disabled={busy} />
+          <View ref={lift.target} collapsable={false}>
+            <Button size="xl" label="Sign In" onPress={signIn} disabled={busy} />
+          </View>
 
           <View style={styles.divider}>
             <View style={styles.dividerLine} />
@@ -746,6 +755,7 @@ export default function LoginScreen() {
               <Text style={styles.signUpLink}>Sign Up</Text>
             </TouchableOpacity>
           </View>
+          </Animated.View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -791,6 +801,10 @@ const styles = StyleSheet.create({
   waveFront: { position: 'absolute', top: 133, left: -19 },
   scrollContent: { flexGrow: 1 },
   content: { flex: 1, paddingHorizontal: layout.screenInline, gap: space[4] },
+  // The part that moves for the keyboard. It takes over what `content` did for
+  // its children: the same gap, and the room that lets the last row sit at the
+  // bottom of the screen.
+  form: { flex: 1, gap: space[4] },
 
   // Left-aligned, so the page has mass on both sides: the wordmark answers the
   // character rather than sitting above it. Nothing decorative was added to

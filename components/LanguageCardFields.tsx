@@ -3,8 +3,9 @@ import { dialog } from '@/lib/dialog';
 import { space, radius, fonts, colors, type } from '@/theme';
 import { SpeakingGlyph } from '@/components/SpeakingPulse';
 import { Field } from '@/components/ui/Field';
+import { LessonSpeech } from '@/lib/lessonVoice';
 import { useSpeech } from '@/lib/speech';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 const textFields: Array<{ key: keyof LanguageCardData; label: string; hint: string; multiline?: boolean }> = [
@@ -106,10 +107,17 @@ function LanguageListInput({ value, onChange, placeholder, label }: {
   );
 }
 
-export function PlayButton({ text, languageCode, label, iconOnly = false, iconSize = 18, centred = false, autoPlay = false }: {
+export function PlayButton({ text, languageCode, label, iconOnly = false, iconSize = 18, centred = false, autoPlay = false, caption, small = false }: {
   text: string;
   languageCode?: string;
   label: string;
+  /** What is written beside the glyph instead of "Listen": how the word is
+   *  said. The sound and its spelling are one thing, so in a list of cards they
+   *  are one row rather than a button and, some way below it, a labelled line. */
+  caption?: string;
+  /** An icon-only button drawn smaller, for a row of text it sits at the end
+   *  of. It is as easy to hit as the full one: the room around it still counts. */
+  small?: boolean;
   iconOnly?: boolean;
   iconSize?: number;
   /** Say it once, as soon as it is on screen. A card with a voice is a card that
@@ -124,33 +132,56 @@ export function PlayButton({ text, languageCode, label, iconOnly = false, iconSi
   centred?: boolean;
 }) {
   const { speak, speaking, unavailable } = useSpeech();
+  // The lesson this button is drawn in says whose voice, and what language a
+  // card is in when the card does not say (lib/lessonVoice.ts). Outside a
+  // lesson there is neither, and the voice is the one chosen last.
+  const lesson = useContext(LessonSpeech);
+  const said = useRef<string | null>(null);
+  const how = { languageCode: languageCode || lesson.language, voice: lesson.voice };
   useEffect(() => {
     if (unavailable) dialog('Speech unavailable', 'Install a new iOS development build to enable pronunciation.');
   }, [unavailable]);
 
-  const said = useRef<string | null>(null);
   useEffect(() => {
     if (!autoPlay || unavailable || !text || said.current === text) return;
     said.current = text;
-    void speak(text, { languageCode });
+    void speak(text, how);
     // `speak` is new on every render; the word is what decides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlay, text, languageCode, unavailable]);
 
   const button = (
     <Pressable
-      onPress={(event) => { event.stopPropagation(); void speak(text, { languageCode }); }}
+      onPress={(event) => { event.stopPropagation(); void speak(text, how); }}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ busy: speaking }}
-      hitSlop={iconOnly ? 0 : 8}
-      style={iconOnly ? [styles.playIconButton, iconSize > 18 && styles.playIconButtonLarge] : [styles.playButton, centred && styles.playButtonCentred]}
+      hitSlop={iconOnly ? (small ? 6 : 0) : 8}
+      style={iconOnly
+        ? [styles.playIconButton, iconSize > 18 && styles.playIconButtonLarge, small && styles.playIconButtonSmall]
+        : [styles.playButton, centred && styles.playButtonCentred, !!caption && styles.playButtonCaptioned]}
     >
       <SpeakingGlyph size={iconOnly ? iconSize : 16} color={colors.sub} active={speaking} />
-      {!iconOnly && <Text style={styles.playText}>Listen</Text>}
+      {!iconOnly && <Text style={caption ? styles.playCaption : styles.playText}>{caption || 'Listen'}</Text>}
     </Pressable>
   );
   return button;
+}
+
+/**
+ * How a card's word is said: the button that says it, with its reading written
+ * beside the speaker. For a card among others, where it sits directly under the
+ * word — the reading belongs to the word, and under the usage note it read as
+ * a fact about the note.
+ */
+export function TermSound({ term, data }: { term: string; data?: LanguageCardData | null }) {
+  if (!term.trim()) return null;
+  return (
+    <View style={styles.termSound}>
+      <PlayButton text={term} languageCode={data?.language_code} label={`Play ${term}`}
+        caption={data?.pronunciation || undefined} />
+    </View>
+  );
 }
 
 export function LanguageCardDetails({ data, term, showTermPlay = true, variant = 'detail' }: {
@@ -159,35 +190,56 @@ export function LanguageCardDetails({ data, term, showTermPlay = true, variant =
   showTermPlay?: boolean;
   /** `detail` is a card being read on its own page; `practice` is the same content
    *  inside a question card, where it shares the room with the question. It was
-   *  called `flashcard`, which named one question type rather than the place. */
-  variant?: 'detail' | 'practice';
+   *  called `flashcard`, which named one question type rather than the place.
+   *  `list` is a card among others, being looked over before it is kept: the same
+   *  facts set close, because eight of them are on the page and a card that
+   *  takes a screen to itself cannot be compared with the next. */
+  variant?: 'detail' | 'practice' | 'list';
 }) {
+  const practice = variant === 'practice';
+  const list = variant === 'list';
+  // In a list, how the word is said is on the button that says it, and that
+  // button is under the word itself (TermSound) rather than down here.
   const rows: Array<[string, string]> = [
-    ['Pronunciation', data.pronunciation || ''],
+    ['Pronunciation', list ? '' : data.pronunciation || ''],
     ['Part of speech', data.part_of_speech || ''],
     ['Forms', data.forms || ''],
     ['Synonyms', data.synonyms?.join(', ') || ''],
     ['Antonyms', data.antonyms?.join(', ') || ''],
     ['Common combinations', data.collocations?.join(', ') || ''],
   ];
+  const labelStyle = [styles.detailLabel, practice && styles.practiceDetailLabel, list && styles.listLabel];
+  const textStyle = [styles.detailText, practice && styles.practiceDetailText, list && styles.listText];
   return (
-    <View style={[styles.details, variant === 'practice' && styles.practiceDetails]}>
-      {showTermPlay && !!term && <PlayButton text={term} languageCode={data.language_code} label={`Play ${term}`} />}
+    <View style={[styles.details, practice && styles.practiceDetails, list && styles.listDetails]}>
+      {showTermPlay && !list && !!term && (
+        <PlayButton text={term} languageCode={data.language_code} label={`Play ${term}`} />
+      )}
       {rows.filter(([, value]) => !!value).map(([label, value]) => (
-        <View key={label} style={[styles.detailRow, variant === 'practice' && styles.practiceDetailRow]}>
-          <Text style={[styles.detailLabel, variant === 'practice' && styles.practiceDetailLabel]}>{label}</Text>
-          <Text style={[styles.detailText, variant === 'practice' && styles.practiceDetailText]}>{value}</Text>
+        <View key={label} style={[styles.detailRow, practice && styles.practiceDetailRow, list && styles.listRow]}>
+          <Text style={labelStyle}>{label}</Text>
+          <Text style={textStyle}>{value}</Text>
         </View>
       ))}
-      {!!data.example && (
-        <View style={[styles.exampleBox, variant === 'practice' && styles.practiceExample]}>
+      {!!data.example && (list ? (
+        // The sentence and the button that says it, side by side: a heading
+        // row of its own for one small button was most of the card's height.
+        <View style={styles.listExample}>
+          <View style={styles.listExampleText}>
+            <Text style={labelStyle}>Example</Text>
+            <Text style={textStyle}>{data.example}</Text>
+          </View>
+          <PlayButton iconOnly small iconSize={18} text={data.example} languageCode={data.language_code} label="Play example sentence" />
+        </View>
+      ) : (
+        <View style={[styles.exampleBox, practice && styles.practiceExample]}>
           <View style={styles.exampleHeading}>
-            <Text style={[styles.detailLabel, variant === 'practice' && styles.practiceDetailLabel]}>Example</Text>
+            <Text style={labelStyle}>Example</Text>
             <PlayButton iconOnly iconSize={18} text={data.example} languageCode={data.language_code} label="Play example sentence" />
           </View>
-          <Text style={[styles.detailText, variant === 'practice' && styles.practiceDetailText]}>{data.example}</Text>
+          <Text style={textStyle}>{data.example}</Text>
         </View>
-      )}
+      ))}
     </View>
   );
 }
@@ -219,4 +271,20 @@ const styles = StyleSheet.create({
   detailText: { ...type.body, color: colors.text },
   exampleBox: { gap: space[2], paddingTop: space[3] },
   exampleHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space[3] },
+
+  // A card among others (variant `list`). One step between its facts, and the
+  // label sitting on its value: the eye goes down a column of small grey words
+  // and reads across to what each one is.
+  listDetails: { gap: space[3], marginTop: space[2] },
+  listRow: { gap: space.hair, paddingTop: space[0] },
+  listLabel: { ...type.caption, fontFamily: type.caption.fontFamily, color: colors.faint },
+  listText: { ...type.small, color: colors.text },
+  listExample: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
+  listExampleText: { flex: 1, gap: space.hair },
+  playIconButtonSmall: { width: 36, height: 36 },
+  // Shorter than a button on its own: it is a line of the card here, and the
+  // room above and below it (hitSlop) still answers a finger.
+  playButtonCaptioned: { gap: space[2], alignSelf: 'stretch', paddingRight: space[0], minHeight: 32, paddingVertical: space[0] },
+  playCaption: { ...type.small, color: colors.sub, flexShrink: 1 },
+  termSound: { marginBottom: space[2] },
 });
