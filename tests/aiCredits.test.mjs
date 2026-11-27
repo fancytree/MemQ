@@ -57,3 +57,27 @@ test('the record of what was used: newest first, each with what it took and when
   for (const feature of app.CREDIT_FEATURES) assert.ok(app.CREDIT_NAME[feature], feature);
   assert.deepEqual(app.CREDIT_PRICES.map((price) => price.cost), [1, 1, 3, 10]);
 });
+
+test('the record by month: newest first, each with its total, this month always there', () => {
+  const now = new Date('2026-11-18T15:00:00Z');
+  const rows = [
+    { id: 'a', feature: 'ai_chat', created_at: '2026-11-18T09:05:00Z' },
+    { id: 'b', feature: 'lesson_generate', created_at: '2026-11-02T14:30:00Z' },
+    { id: 'c', feature: 'pdf_process', created_at: '2026-10-31T23:59:00Z' },
+    { id: 'd', feature: 'card_fill', created_at: '2026-10-03T12:00:00Z' },
+    { id: 'e', feature: 'ai_chat', created_at: '2025-12-20T12:00:00Z' },
+    { id: 'f', feature: 'grade_answer', created_at: '2026-11-10T12:00:00Z' },
+  ];
+  const months = app.creditMonths(rows, now);
+  assert.deepEqual(months.map((m) => [m.key, m.title, m.total, m.entries.map((e) => e.id)]), [
+    ['2026-11', 'November', 4, ['a', 'b']],
+    ['2026-10', 'October', 11, ['c', 'd']],
+    ['2025-12', 'December 2025', 1, ['e']],
+  ]);
+  // A fetch that stopped at its limit: the oldest month may be short, so it goes.
+  assert.deepEqual(app.creditMonths(rows, now, true).map((m) => m.key), ['2026-11', '2026-10']);
+  // Nothing used: this month is still there, empty.
+  assert.deepEqual(app.creditMonths([], now, true), [{ key: '2026-11', title: 'November', total: 0, entries: [] }]);
+  assert.equal(app.creditHistoryStart(now, 6), '2026-06-01T00:00:00.000Z');
+  assert.equal(app.creditHistoryStart(new Date('2026-02-10T00:00:00Z'), 6), '2025-09-01T00:00:00.000Z');
+});
