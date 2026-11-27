@@ -22,7 +22,11 @@ import { buildLatestProgressMap } from '@/lib/termProgress';
 import { space, colors, layout, radius, type } from '@/theme';
 import { useNavigation } from 'expo-router/react-navigation';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { mainLanguage } from '@/lib/languageCard';
+import { LessonSpeech, lessonVoiceOf } from '@/lib/lessonVoice';
+import { warmRecordings } from '@/lib/cloudSpeech';
+import { normalizeLanguageData } from '@/lib/languageCard';
 import {
   Modal,
   ScrollView,
@@ -37,6 +41,9 @@ import { CountUp } from '@/components/motion/Grow';
 import { stageCounts } from '@/lib/reviewStats';
 import { MascotLoading } from '@/components/mascot/MascotLoading';
 
+/** How many of a lesson's words are fetched when it is opened. */
+const WARM_ON_OPEN = 40;
+
 // 课程类型定义
 interface Lesson {
   id: string;
@@ -46,6 +53,8 @@ interface Lesson {
   created_at: string;
   learning_mode?: 'language' | 'knowledge';
   cover_style?: string | null;
+  /** Whose voice reads its cards (lib/lessonVoice.ts). */
+  voice?: string | null;
 }
 
 // 学习阶段类型
@@ -96,6 +105,30 @@ export default function LessonDetailScreen() {
   const navigation = useNavigation();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [terms, setTerms] = useState<Term[]>([]);
+  // What every play button on this page reads: the lesson's voice, and its
+  // main language for a card that names none.
+  const speech = useMemo(
+    () => ({ voice: lessonVoiceOf(lesson), language: mainLanguage(terms) }),
+    [lesson, terms],
+  );
+  // Opening a language lesson fetches the recordings of its words, so that a
+  // play button is a sound and not a wait. Only on opening it, only this
+  // lesson's, and only the first screens of it: what is already on the phone
+  // costs nothing to ask for again (lib/cloudSpeech.ts keeps every recording
+  // it has played), and a lesson of four hundred cards is not downloaded for
+  // someone who came to look at the top of it.
+  const lessonId = lesson?.id;
+  const spoken = lesson?.learning_mode === 'language';
+  useEffect(() => {
+    if (!lessonId || !spoken || !terms.length) return;
+    warmRecordings(terms.slice(0, WARM_ON_OPEN).map((term) => ({
+      text: term.term,
+      languageCode: normalizeLanguageData(term.language_data).language_code || speech.language,
+      voice: speech.voice,
+    })));
+    // The cards and the voice decide it; `speech` is rebuilt on every load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lessonId, spoken, terms.length, speech.voice, speech.language]);
   const [questionsCount, setQuestionsCount] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -485,6 +518,7 @@ export default function LessonDetailScreen() {
   ).length;
 
   return (
+    <LessonSpeech.Provider value={speech}>
     <View style={styles.container}>
       <LinearGradient pointerEvents="none" colors={[colors.limePale, colors.limeBright, colors.bg]} locations={[0, 0.45, 1]} style={styles.headerGradient} />
       <SafeAreaView style={styles.safeAreaTop} edges={['top']}>
@@ -590,6 +624,7 @@ export default function LessonDetailScreen() {
 
 
     </View>
+    </LessonSpeech.Provider>
   );
 }
 

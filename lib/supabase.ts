@@ -87,6 +87,9 @@ const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
  * endpoint directly and needs the base address. Exported from here so there is
  * still one place that says where this project is. */
 export const functionsUrl = `${supabaseUrl}/functions/v1`;
+/** Where stored files are read from, for a download that has to go to a file
+ *  rather than into memory (lib/cloudSpeech.ts). */
+export const storageUrl = `${supabaseUrl}/storage/v1`;
 export const publishableKey = supabaseAnonKey;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {

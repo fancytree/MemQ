@@ -22,9 +22,13 @@ import { asImported, saveImport } from '@/lib/cardImport';
 import { notHeld } from '@/lib/lessonMatch';
 import type { LessonChoice } from '@/lib/chatDrafts';
 import { LessonNameField } from '@/components/LessonNameField';
+import { VoiceChoice } from '@/components/VoiceChoice';
+import { loadVoice, saveVoice, type SpeechVoice } from '@/lib/cloudSpeech';
+import { mainLanguage } from '@/lib/languageCard';
+import { saveLessonVoice } from '@/lib/lessonVoice';
 import { colors, fonts } from '@/theme';
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import {
   KeyboardAvoidingView,
@@ -78,6 +82,24 @@ export default function CreateNameScreen() {
    * are not asked for. */
   const [existing, setExisting] = useState<LessonChoice | null>(null);
   const [cardCount] = useState(() => getPendingTerms()?.length ?? 0);
+
+  /* Whose voice reads the lesson. Asked here because this is the first moment
+   * it can be answered: the cards exist, so their language is known — which
+   * decides how many voices there are to choose between — and one of them can
+   * be played to choose by. It starts on the voice chosen last, so somebody
+   * who does not care presses nothing. */
+  const [voice, setVoice] = useState<SpeechVoice>('f1');
+  const voiceChosen = useRef(false);
+  useEffect(() => {
+    // Read from the phone, which takes a moment: not over a choice made meanwhile.
+    void loadVoice().then((usual) => { if (!voiceChosen.current) setVoice(usual); });
+  }, []);
+  const [spoken] = useState(() => {
+    const cards = getPendingTerms() ?? [];
+    const first = cards.find((card) => card.term?.trim());
+    const language = mainLanguage(cards);
+    return { language, sample: first ? { text: first.term, languageCode: mainLanguage([first]) ?? language } : undefined };
+  });
   const canCreate = !!existing || lessonName.trim().length > 0;
   const action = existing ? 'Add to lesson' : cardCount ? `Save ${cardCount} ${cardCount === 1 ? 'card' : 'cards'}` : 'Create lesson';
 
@@ -153,6 +175,14 @@ export default function CreateNameScreen() {
       if (lessonError || !lesson) {
         dialog('Error', lessonError?.message || 'Failed to create lesson.');
         return;
+      }
+
+      // The lesson's voice, and the one the next lesson starts on. Apart from
+      // the insert, and not waited on to fail: a lesson whose voice could not
+      // be kept is still a lesson, read in the voice chosen last — this one.
+      if (learningMode === 'language' && terms.length > 0) {
+        saveVoice(voice);
+        void saveLessonVoice(lesson.id, voice);
       }
 
       if (terms.some((t) => t.questions?.length)) {
@@ -248,6 +278,14 @@ export default function CreateNameScreen() {
               multiline
               style={styles.inputGroup}
             />}
+
+            {/* Only for a new language lesson with cards in it: a knowledge lesson
+                is not read aloud, a lesson they already have has its voice, and
+                with no cards there is nothing to hear one on. */}
+            {!existing && learningMode === 'language' && cardCount > 0 && (
+              <VoiceChoice style={[fieldGroup, styles.inputGroup]} language={spoken.language} sample={spoken.sample}
+                value={voice} onChange={(next) => { voiceChosen.current = true; setVoice(next); }} />
+            )}
 
             {/* Shaped like the two fields above it, because it belongs with them —
                 but it opens a picker instead of taking a cursor, which is what the

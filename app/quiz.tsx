@@ -24,7 +24,7 @@ import { supabase } from '@/lib/supabase';
 import { loadCurrentPracticeQuestions } from '@/lib/loadPracticeQuestions';
 import type { SavedPracticeQuestion } from '@/lib/practiceQuestions';
 import {
-  askableSteps, questionFor,
+  askableSteps, languageOf, questionFor,
   type ChoiceQuestion, type FlipQuestion as RoundFlipQuestion, type RecallQuestion as RoundRecallQuestion,
   type RoundContext, type RoundQuestion, type RoundTerm, type StepKind,
 } from '@/lib/practiceRound';
@@ -36,6 +36,9 @@ import PracticeSettingsModal, {
 } from '@/components/PracticeSettingsModal';
 import { dialog } from '@/lib/dialog';
 import { hideSoundHint, resetSoundHint } from '@/lib/speech';
+import { warmRecordings } from '@/lib/cloudSpeech';
+import { mainLanguage } from '@/lib/languageCard';
+import { LessonSpeech, lessonVoices, type SpeechScope } from '@/lib/lessonVoice';
 import { loadPracticeSettings, savePracticeSettings } from '@/lib/practiceSettings';
 import {
   LISTEN_BREAK_CHOICES, clearListenBreak, listenBreakActive, listenBreakEnd,
@@ -122,6 +125,13 @@ const OFFLINE = 'You’re offline. Check your connection and try again.';
 const STATE_ART = 176;
 /** Which picture goes with which reason. The reasons are the sentences this screen
  * already tells apart by how they begin, to decide where its button leads. */
+/** Outside any lesson: the voice chosen last, and no language to fall back on. */
+const NO_LESSON: SpeechScope = {};
+/** The lesson a question's card is in. A matching board is pairs from one
+ *  lesson and carries no card of its own; it is not spoken. */
+const lessonOf = (question: QuizQuestion): string =>
+  ('lessonId' in question && typeof question.lessonId === 'string' ? question.lessonId : '');
+
 function stateFor(reason: string): MascotStateKind {
   if (reason === OFFLINE) return 'offline';
   if (reason.startsWith('You’re all caught up')) return 'caughtUp';
@@ -140,6 +150,10 @@ export default function QuizScreen() {
   const [sessionTerms, setSessionTerms] = useState<QuizTermRow[]>([]);
   const [pool, setPool] = useState<QuizTermRow[]>([]);
   const [lessonTopicByLessonId, setLessonTopicByLessonId] = useState<Record<string, string>>({});
+  /** Whose voice each lesson in the round is read in, and its main language for
+   *  a card that names none. Known before the first question is shown, so a
+   *  word is not said once in one voice and again in another. */
+  const [speechByLesson, setSpeechByLesson] = useState<Record<string, SpeechScope>>({});
   const [queues, setQueues] = useState<Queues>({});
   const [completedSteps, setCompletedSteps] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -360,6 +374,10 @@ export default function QuizScreen() {
           return;
         }
 
+        // Asked for apart from the lessons, and never an error: practice starts
+        // whether or not a voice can be read (lib/lessonVoice.ts).
+        const voiceByLesson = demo ? {} : await lessonVoices(lessonIds);
+
         const languageLessonIds = new Set(
           targetLessons.filter((lesson) => lesson.learning_mode === 'language').map((lesson) => lesson.id),
         );
@@ -479,7 +497,23 @@ export default function QuizScreen() {
         shown.current += 1;
         // Only the cards this round has something to ask of: the rest would be counted
         // at the end as practised without ever having been shown.
-        setSessionTerms(termsWithQuestions.filter((term) => (first.queues[term.id]?.length ?? 0) > 0));
+        const asked = termsWithQuestions.filter((term) => (first.queues[term.id]?.length ?? 0) > 0);
+        setSessionTerms(asked);
+        // Language cards are said as they come up. Fetch their recordings now, so
+        // the one on screen is not the one still on its way (lib/cloudSpeech.ts).
+        const speech: Record<string, SpeechScope> = {};
+        for (const id of lessonIds) {
+          speech[id] = {
+            voice: voiceByLesson[id],
+            language: mainLanguage(usableTerms.filter((term) => term.lesson_id === id)),
+          };
+        }
+        setSpeechByLesson(speech);
+        warmRecordings(asked.flatMap((term) => {
+          const data = languageOf(term);
+          const lesson = speech[term.lesson_id];
+          return data ? [{ text: term.term, languageCode: data.language_code || lesson?.language, voice: lesson?.voice }] : [];
+        }));
         setPool(usableTerms);
         setLessonTopicByLessonId(topics);
         setQueues(first.queues);
@@ -784,6 +818,9 @@ export default function QuizScreen() {
   };
 
   return (
+    // Every play button under here reads the voice and the language of the
+    // lesson this question's card is in (lib/lessonVoice.ts).
+    <LessonSpeech.Provider value={speechByLesson[lessonOf(q)] ?? NO_LESSON}>
     <EdBase bottomInset={0} scroll={false} style={{ paddingBottom: keyboardVisible ? 0 : insets.bottom }}>
       <LinearGradient pointerEvents="none" colors={[colors.limePale, colors.limeBright, colors.bg]} locations={[0, 0.42, 1]} style={[styles.headerGradient, { top: -insets.top }]} />
       {q.mode === 'flip' && <View pointerEvents="none" style={[styles.pageSwipeBackground, { top: -insets.top, height: windowHeight }]}>
@@ -908,6 +945,7 @@ export default function QuizScreen() {
         onEndListenBreak={() => { applyListenBreak(null); void clearListenBreak(); }}
         onChange={updateSettings} onClose={() => setSettingsOpen(false)} />
     </EdBase>
+    </LessonSpeech.Provider>
   );
 }
 

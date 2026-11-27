@@ -107,6 +107,14 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/chat/index.ts"
 
+# Records a card's word in a neural voice. Follows chat: no import map.
+# Needs AZURE_SPEECH_KEY and AZURE_SPEECH_REGION; without them it says so and
+# the app keeps using the phone's voice.
+[functions.speak]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/speak/index.ts"
+
 # ---------------------------------------------------------------------------
 # Local ports. The defaults (54321+) are held by another project on this machine,
 # and two other MemQ stacks hold 554xx and 564xx, so this project gets its own

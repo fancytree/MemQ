@@ -23,6 +23,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Button } from '@/components/ui/Button';
 import { MascotLoading } from '@/components/mascot/MascotLoading';
 import { Field } from '@/components/ui/Field';
+import { VoiceChoice } from '@/components/VoiceChoice';
+import { loadVoice, saveVoice, type SpeechVoice } from '@/lib/cloudSpeech';
+import { mainLanguage } from '@/lib/languageCard';
+import { lessonVoiceOf } from '@/lib/lessonVoice';
 
 export const options = { headerShown: false };
 
@@ -45,6 +49,12 @@ export default function LessonSettingsScreen() {
   const [cardCount, setCardCount] = useState(0);
   const [coverSupported, setCoverSupported] = useState(false);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
+  // Whose voice reads this lesson. Saved with the rest, by the same button.
+  const [voice, setVoice] = useState<SpeechVoice>('f1');
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [voiceChanged, setVoiceChanged] = useState(false);
+  const [language, setLanguage] = useState<string | undefined>(undefined);
+  const [voiceSample, setVoiceSample] = useState<{ text: string; languageCode?: string } | undefined>(undefined);
   const coverChoice = resolveLessonCover(id || '', learningMode, coverStyle);
   const busy = saving || deleting;
   const goBack = () => safeBack(id ? `/lessons/${id}` : '/(tabs)/library');
@@ -62,7 +72,18 @@ export default function LessonSettingsScreen() {
         // Only the count: the deadline sheet needs it to say what a date asks for
         // a day, and nothing on this screen needs the cards themselves.
         const { count } = await supabase.from('terms').select('id', { count: 'exact', head: true }).eq('lesson_id', id);
+        // A voice is chosen by ear, on the lesson's own cards, and how many are
+        // offered depends on what language they are in.
+        const { data: cards } = await supabase.from('terms').select('term, language_data')
+          .eq('lesson_id', id).order('created_at', { ascending: true }).limit(200);
+        const usual = await loadVoice();
         if (!active) return;
+        const spoken = mainLanguage(cards ?? []);
+        const first = (cards ?? []).find((card) => typeof card.term === 'string' && card.term.trim());
+        setLanguage(spoken);
+        setVoiceSample(first ? { text: first.term as string, languageCode: mainLanguage([first]) ?? spoken } : undefined);
+        setVoiceSupported(Object.prototype.hasOwnProperty.call(data, 'voice'));
+        setVoice(lessonVoiceOf(data) ?? usual);
         setCardCount(count ?? 0);
         setCoverSupported(Object.prototype.hasOwnProperty.call(data, 'cover_style'));
         setCoverStyle(data.cover_style || localCover);
@@ -91,8 +112,13 @@ export default function LessonSettingsScreen() {
         name: lessonName.trim(), description: description.trim() || null,
         learning_mode: learningMode, deadline: deadline?.toISOString() || null,
         ...(coverSupported ? { cover_style: encodeLessonCover(coverChoice) } : {}),
+        // Only when it was touched: opening this page and saving a new name
+        // must not pin a lesson to whatever voice happened to be shown.
+        ...(voiceSupported && voiceChanged && learningMode === 'language' ? { voice } : {}),
       }).eq('id', id).eq('user_id', user.id);
       if (failure) throw failure;
+      // The next lesson made starts on the voice chosen here.
+      if (voiceChanged && learningMode === 'language') saveVoice(voice);
       if (coverSupported) await removeStoredLessonCover(id);
       else await setStoredLessonCover(id, encodeLessonCover(coverChoice));
       await invalidate(user.id); goBack();
@@ -179,6 +205,14 @@ export default function LessonSettingsScreen() {
           <Text style={styles.sectionLabel}>Learning mode</Text>
           <LearningModeSelector value={learningMode} onChange={setLearningMode} disabled={busy} />
         </View>
+
+        {/* Only a language lesson is read aloud. Draws nothing when the language
+            has a single voice — there is then no choice to offer. */}
+        {learningMode === 'language' && voiceSupported && (
+          <VoiceChoice style={styles.modeSection} language={language} value={voice} sample={voiceSample}
+            label={<Text style={styles.sectionLabel}>Voice</Text>}
+            onChange={(next) => { setVoice(next); setVoiceChanged(true); }} />
+        )}
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: Math.max(8, insets.bottom) }]}>
         <Button size="xl" label="Save changes" loading={saving} disabled={busy || !lessonName.trim()} onPress={save} />
