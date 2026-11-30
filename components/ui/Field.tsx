@@ -24,7 +24,7 @@ import { componentTokens, colors, fonts, hairline, type } from '@/theme';
 import { oneLine } from '@/theme/typography';
 import type { ReactNode, Ref } from 'react';
 import {
-  StyleSheet, Text, TextInput, View,
+  Platform, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 
@@ -73,7 +73,7 @@ export function Field({
           multiline={multiline}
           textAlignVertical={multiline ? 'top' : undefined}
           placeholderTextColor={colors.placeholder}
-          style={[styles.input, multiline && styles.inputTall]}
+          style={[styles.input, multiline && styles.inputTall, input.secureTextEntry && !!input.value && styles.dots]}
         />
         {trailing}
       </View>
@@ -107,6 +107,11 @@ const styles = StyleSheet.create({
   // theme/typography.ts for why the leading lands where it does.
   input: { ...text, flex: 1, color: colors.text, paddingVertical: token.paddingVertical },
   inputTall: { lineHeight: token.text.lineHeight, minHeight: token.multilineMinHeight - token.paddingVertical * 2 },
+  // A hidden password is drawn as dots, and Geist has no dot of its own: iOS
+  // borrowed one, sometimes at Geist's size and sometimes at the system's, so a
+  // password and its confirmation sat side by side in two sizes. The system font
+  // draws them, always the same. The placeholder and a shown password stay Geist.
+  dots: { fontFamily: Platform.OS === 'ios' ? 'System' : undefined },
   hint: { ...componentTokens.field.label, color: colors.faint },
   error: { ...componentTokens.field.label, fontFamily: fonts.medium, color: colors.red },
   // A step below the label, in the regular weight: a note on the box, not a

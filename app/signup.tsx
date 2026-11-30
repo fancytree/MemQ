@@ -217,16 +217,10 @@ export default function SignUpScreen() {
           ]
         );
       } else if (data.session) {
-        // 邮箱已验证，直接登录
-        dialog('Success', 'Account created successfully!', [
-          {
-            text: 'OK',
-            onPress: () => {
-              safeRefreshSubscription();
-              void navigateAfterAuth();
-            },
-          },
-        ]);
+        // Signed in already: go straight in. Saying "Account created" first only
+        // put an OK between the person and the app they had just joined.
+        safeRefreshSubscription();
+        void navigateAfterAuth(data.user ?? undefined);
       } else {
         // 其他情况
       dialog('Success', 'Account created! Please sign in.', [
