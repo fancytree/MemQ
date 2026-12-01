@@ -13,6 +13,8 @@
  * server sent a field this build has never seen.
  */
 
+import { clipLessonDescription } from './lessonName.ts';
+
 /** How a word sounds, how it changes, what it goes with. Carried as the database
  *  stores it; this side only passes it through and shows a line or two of it. */
 export type LanguageDetails = {
@@ -221,7 +223,7 @@ export async function saveDrafts(
     const created = await (client.from('lessons').insert({
       user_id: userId,
       name: target.name,
-      description: target.description?.trim() || null,
+      description: target.description ? clipLessonDescription(target.description) || null : null,
       learning_mode: target.learning_mode,
     }) as { select: (c: string) => { single: () => Promise<{ data: { id: string } | null; error: { message?: string } | null }> } })
       .select('id').single();

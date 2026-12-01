@@ -10,7 +10,7 @@ import { CoverCropper, type CropSource } from '@/components/CoverCropper';
 import { forgetCoverPicture, storeCoverPicture } from '@/lib/coverPicture';
 import { coverPicturePath, encodeCoverPicture, encodeLessonCover, getStoredLessonCover, knowledgeSymbols, languageSymbols, removeStoredLessonCover, resolveLessonCover, setStoredLessonCover } from '@/lib/lessonCover';
 import { lessonCoverPalettes } from '@/theme/colors';
-import { LearningModeSelector } from '@/components/ui/LearningModeSelector';
+import MenuItem from '@/components/MenuItem';
 import { LinearGradient } from 'expo-linear-gradient';
 import { DeadlineSheet } from '@/components/DeadlineSheet';
 import { DesignAsset } from '@/components/DesignAsset';
@@ -25,6 +25,11 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Button } from '@/components/ui/Button';
 import { MascotLoading } from '@/components/mascot/MascotLoading';
 import { Field } from '@/components/ui/Field';
+import { VoiceChoice } from '@/components/VoiceChoice';
+import { loadVoice, saveVoice, type SpeechVoice } from '@/lib/cloudSpeech';
+import { mainLanguage } from '@/lib/languageCard';
+import { lessonVoiceOf } from '@/lib/lessonVoice';
+import { LESSON_DESCRIPTION_MAX, LESSON_NAME_MAX, lessonNameLength, typeLessonDescription, typeLessonName } from '@/lib/lessonName';
 
 export const options = { headerShown: false };
 
@@ -62,6 +67,13 @@ export default function LessonSettingsScreen() {
   const [newPicture, setNewPicture] = useState<string | null>(null);
   const [cropping, setCropping] = useState<CropSource | null>(null);
   const [preparing, setPreparing] = useState(false);
+  // Whose voice reads this lesson. Saved with the rest, by the same button.
+  const [voice, setVoice] = useState<SpeechVoice>('f1');
+  const [showVoices, setShowVoices] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [voiceChanged, setVoiceChanged] = useState(false);
+  const [language, setLanguage] = useState<string | undefined>(undefined);
+  const [voiceSample, setVoiceSample] = useState<{ text: string; languageCode?: string } | undefined>(undefined);
   const coverChoice = resolveLessonCover(id || '', learningMode, coverStyle);
   const showsPicture = !!newPicture || !!coverPicturePath(coverStyle);
   const choosePreset = (style: string) => { setNewPicture(null); setCoverStyle(style); };
@@ -81,7 +93,18 @@ export default function LessonSettingsScreen() {
         // Only the count: the deadline sheet needs it to say what a date asks for
         // a day, and nothing on this screen needs the cards themselves.
         const { count } = await supabase.from('terms').select('id', { count: 'exact', head: true }).eq('lesson_id', id);
+        // A voice is chosen by ear, on the lesson's own cards, and how many are
+        // offered depends on what language they are in.
+        const { data: cards } = await supabase.from('terms').select('term, language_data')
+          .eq('lesson_id', id).order('created_at', { ascending: true }).limit(200);
+        const usual = await loadVoice();
         if (!active) return;
+        const spoken = mainLanguage(cards ?? []);
+        const first = (cards ?? []).find((card) => typeof card.term === 'string' && card.term.trim());
+        setLanguage(spoken);
+        setVoiceSample(first ? { text: first.term as string, languageCode: mainLanguage([first]) ?? spoken } : undefined);
+        setVoiceSupported(Object.prototype.hasOwnProperty.call(data, 'voice'));
+        setVoice(lessonVoiceOf(data) ?? usual);
         setCardCount(count ?? 0);
         setCoverSupported(Object.prototype.hasOwnProperty.call(data, 'cover_style'));
         setCoverStyle(data.cover_style || localCover);
@@ -140,12 +163,19 @@ export default function LessonSettingsScreen() {
         : encodeLessonCover(coverChoice);
       const { error: failure } = await supabase.from('lessons').update({
         name: lessonName.trim(), description: description.trim() || null,
-        learning_mode: learningMode, deadline: deadline?.toISOString() || null,
+        // The mode is only written while the lesson is empty (see the row below).
+        ...(cardCount === 0 ? { learning_mode: learningMode } : {}),
+        deadline: deadline?.toISOString() || null,
         ...(coverSupported ? { cover_style: cover } : {}),
+        // Only when it was touched: opening this page and saving a new name
+        // must not pin a lesson to whatever voice happened to be shown.
+        ...(voiceSupported && voiceChanged && learningMode === 'language' ? { voice } : {}),
       }).eq('id', id).eq('user_id', user.id);
       if (failure) { if (uploaded) forgetCoverPicture(uploaded); throw failure; }
       const replaced = coverPicturePath(savedCover);
       if (coverSupported && replaced && replaced !== coverPicturePath(cover)) forgetCoverPicture(replaced);
+      // The next lesson made starts on the voice chosen here.
+      if (voiceChanged && learningMode === 'language') saveVoice(voice);
       if (coverSupported) await removeStoredLessonCover(id);
       else await setStoredLessonCover(id, encodeLessonCover(coverChoice));
       await invalidate(user.id); goBack();
@@ -212,9 +242,11 @@ export default function LessonSettingsScreen() {
           </View>}
         </View>
         <Field label="Lesson Name *" accessibilityLabel="Lesson name, required" placeholder="Enter lesson name"
-          value={lessonName} onChangeText={(value) => { setLessonName(value); setError(null); }} editable={!busy} />
+          count={{ used: lessonNameLength(lessonName), max: LESSON_NAME_MAX }}
+          value={lessonName} onChangeText={(value) => { setLessonName(typeLessonName(value, lessonName)); setError(null); }} editable={!busy} />
         <Field label="Description (optional)" accessibilityLabel="Description, optional" placeholder="Add a description"
-          value={description} onChangeText={setDescription} editable={!busy} multiline />
+          count={{ used: lessonNameLength(description), max: LESSON_DESCRIPTION_MAX }}
+          value={description} onChangeText={(value) => setDescription(typeLessonDescription(value, description))} editable={!busy} multiline />
         {/* Shaped like the two fields above it, from the same tokens: it was drawn
             on the canvas colour and came out yellow beside them. */}
         <View style={[fieldGroup, styles.group]}>
@@ -233,11 +265,42 @@ export default function LessonSettingsScreen() {
         </View>
         </Card>
 
-        {/* Outside the card, on the page's own ground. Its surface is white and so is
-            the card's, so within it the row showed only as its lip. */}
+        {/* One white card of settings rows, drawn like the app's settings page:
+            the mode as a switch, and for a language lesson the voice as a row that
+            opens its names in place. The names were chips on the page's own ground,
+            the same cream as their faces, and read only as outlines. */}
         <View style={styles.modeSection}>
           <Text style={styles.sectionLabel}>Learning mode</Text>
-          <LearningModeSelector value={learningMode} onChange={setLearningMode} disabled={busy} />
+          <Card pad="none" gap={0} faceStyle={styles.rows}>
+            {/* Fixed once the lesson has cards. A card is made as a language card
+                or as a knowledge card — with a reading, an example and a voice, or
+                without — and switching the lesson afterwards converted none of
+                them: practice, editing and the cover then disagreed about what
+                the cards were. An empty lesson can still be either. */}
+            {cardCount > 0 ? (
+              <MenuItem icon={learningMode === 'language' ? 'globe' : 'book'} iconColor={colors.sub} iconBgColor={colors.panel}
+                title={learningMode === 'language' ? 'Language' : 'Knowledge'} type="info"
+                subtitle="Set when the lesson got its cards"
+                showDivider={learningMode === 'language' && voiceSupported} />
+            ) : (
+              <MenuItem icon="globe" iconColor={colors.sub} iconBgColor={colors.panel}
+                title="Language" type="toggle" toggleValue={learningMode === 'language'}
+                onToggle={(on) => { if (!busy) setLearningMode(on ? 'language' : 'knowledge'); }}
+                showDivider={learningMode === 'language' && voiceSupported} />
+            )}
+            {/* Draws nothing when the language has a single voice — there is
+                then no choice to offer. */}
+            {learningMode === 'language' && voiceSupported && (
+              <VoiceChoice language={language} value={voice} sample={voiceSample}
+                collapsed={!showVoices} rowStyle={styles.voices}
+                label={(chosen) => (
+                  <MenuItem icon="volumeOn" iconColor={colors.sub} iconBgColor={colors.panel}
+                    title="Voice" subtitle={chosen} expanded={showVoices} showDivider={false}
+                    onPress={() => setShowVoices((open) => !open)} />
+                )}
+                onChange={(next) => { setVoice(next); setVoiceChanged(true); }} />
+            )}
+          </Card>
         </View>
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: Math.max(8, insets.bottom) }]}>
@@ -275,6 +338,10 @@ const styles = StyleSheet.create({
   coverChoiceSelected: { borderColor: colors.action },
   coverSwatch: { width: 38, height: 38, borderRadius: radius.sm },
   modeSection: { gap: space[2] },
+  // A list, not a padded card: the rows pad themselves and are clipped to the corner.
+  rows: { overflow: 'hidden' },
+  // Under the row's title, as the settings page sets the choices a row opens.
+  voices: { marginLeft: 68, marginRight: space[4], marginTop: space[1], marginBottom: space[4] },
   sectionLabel: { ...type.body, fontFamily: fonts.semibold, color: colors.text },
   deadlineRow: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
   dateField: { flex: 1 },

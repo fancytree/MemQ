@@ -24,6 +24,7 @@ import { Field } from '@/components/ui/Field';
 import { Icon } from '@/components/ui/Icon';
 import { listLessonsForDrafts, type LessonChoice } from '@/lib/chatDrafts';
 import { matchLessons } from '@/lib/lessonMatch';
+import { LESSON_NAME_MAX, lessonNameLength, typeLessonName } from '@/lib/lessonName';
 import { supabase } from '@/lib/supabase';
 import { colors, fonts, hairline, radius, space, type } from '@/theme';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -95,7 +96,10 @@ export function LessonNameField({ label = 'Lesson', value, onChangeText, chosen,
           accessibilityLabel="Lesson. Type a new name, or find a lesson you have."
           value={value}
           autoFocus={autoFocus}
-          onChangeText={(text) => {
+          onChangeText={(typed) => {
+            // Held to the length of a title (lib/lessonName), counted the way it
+            // is drawn: a Chinese character takes the room of two letters.
+            const text = typeLessonName(typed, value);
             onChangeText(text);
             // Typing over a chosen lesson is leaving it: what is in the box is the
             // answer, so it cannot still mean the one that used to be there.
@@ -110,8 +114,8 @@ export function LessonNameField({ label = 'Lesson', value, onChangeText, chosen,
           // Touching anything else is closing the menu, the way a menu closes.
           onBlur={() => setLooking(false)}
           placeholder={search ? 'Find one, or name a new one' : 'Name this lesson'}
-          maxLength={160}
           // Hidden while the menu is over it, since that is what it is saying.
+          count={{ used: lessonNameLength(value), max: LESSON_NAME_MAX }}
           hint={open || !search ? undefined
             : chosen ? 'Adding to a lesson you already have.'
             : lessons?.length ? 'A new lesson, unless you pick one of yours.'

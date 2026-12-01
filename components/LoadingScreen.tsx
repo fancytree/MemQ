@@ -20,7 +20,8 @@ import Logo from '@/components/icons/Logo';
 import { HomeAsset } from '@/components/HomeAsset';
 import { MascotRig } from '@/components/mascot/rig/MascotRig';
 import { LinearGradient } from 'expo-linear-gradient';
-import React from 'react';
+import { holdDialogs } from '@/lib/dialog';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '@/theme/colors';
@@ -38,12 +39,41 @@ const WORKING = 'Working on it\u2026';
 
 const MASCOT = 220;
 
+/** How long the fade out may take before dialogs are let through anyway, for a
+ *  platform that does not report the Modal's dismissal. */
+const FADE_OUT_LIMIT_MS = 600;
+
 export default function LoadingScreen({ visible, label = WORKING }: LoadingScreenProps) {
-  if (!visible) return null;
+  // Kept mounted through the fade out, so the Modal can say when it has gone.
+  const [mounted, setMounted] = useState(visible);
+  const release = useRef<(() => void) | null>(null);
+
+  const gone = useCallback(() => {
+    release.current?.();
+    release.current = null;
+    setMounted(false);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    setMounted(true);
+    // While the wait is up a dialog cannot come up over it (lib/dialog holdDialogs).
+    release.current ??= holdDialogs();
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible || !mounted) return;
+    const timer = setTimeout(gone, FADE_OUT_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [visible, mounted, gone]);
+
+  useEffect(() => () => release.current?.(), []);
+
+  if (!mounted) return null;
 
   // A Modal so it covers everything, including the native splash screen.
   return (
-    <Modal visible transparent={false} animationType="fade" statusBarTranslucent>
+    <Modal visible={visible} onDismiss={gone} transparent={false} animationType="fade" statusBarTranslucent>
       <View style={styles.container}>
         <LinearGradient pointerEvents="none"
           colors={[colors.limePale, colors.limeBright, colors.limeSurface, colors.bg]}

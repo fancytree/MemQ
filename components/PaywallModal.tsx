@@ -122,9 +122,11 @@ function pickBestOffering(offerings: {
 interface PaywallModalProps {
   visible: boolean;
   onClose: () => void;
+  /** A purchase went through. The opener closes the sheet and marks the moment. */
+  onPurchased?: () => void;
 }
 
-export default function PaywallModal({ visible, onClose }: PaywallModalProps) {
+export default function PaywallModal({ visible, onClose, onPurchased }: PaywallModalProps) {
   const { isPro, refreshSubscriptionStatus } = useSubscription();
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState<string | null>(null);
@@ -229,11 +231,12 @@ export default function PaywallModal({ visible, onClose }: PaywallModalProps) {
       setCustomerInfo(updatedInfo);
       await refreshSubscriptionStatus();
 
-      dialog(
-        'Success!',
-        'Your subscription is now active. Thank you for subscribing!',
-        [{ text: 'OK', onPress: onClose }]
-      );
+      // Close, and let whoever opened the sheet celebrate once it has gone
+      // (SubscriptionPaywallHost → ProWelcome). A "Success!" raised inside the
+      // sheet was torn down with it — becoming Pro closes the sheet anyway, the
+      // effect above — and iOS left the sheet up, empty and white, over the app.
+      setPurchasing(null);
+      if (onPurchased) onPurchased(); else onClose();
     } catch (error: any) {
       // 用户取消购买 - 静默处理
       const isUserCancelled =
@@ -411,9 +414,12 @@ export default function PaywallModal({ visible, onClose }: PaywallModalProps) {
                 <TouchableOpacity accessibilityRole="button"
                   onPress={async () => {
                     try {
-                      await Purchases.restorePurchases();
+                      const restored = await Purchases.restorePurchases();
                       await refreshSubscriptionStatus();
-                      dialog('Success', 'Purchases restored successfully.');
+                      // Something came back: Pro closes the sheet, as a purchase does.
+                      // Nothing did: say so, rather than "restored successfully".
+                      if (Object.keys(restored.entitlements.active).length > 0) onClose();
+                      else dialog('Nothing to restore', 'No subscription was found for this Apple ID.');
                     } catch (error) {
                       dialog('Error', 'No purchases found to restore.');
                     }

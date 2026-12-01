@@ -13,8 +13,9 @@ import { Icon } from '@/components/ui/Icon';
 import { IconButton } from '@/components/ui/IconButton';
 import { componentTokens, space, type, colors, fonts } from '@/theme';
 import { SpeakingWave } from '@/components/SpeakingPulse';
+import { LessonSpeech } from '@/lib/lessonVoice';
 import { speechRate, useSpeech } from '@/lib/speech';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 
 export function ListenPrompt({ text, languageCode, onCannotListen }: {
@@ -26,7 +27,11 @@ export function ListenPrompt({ text, languageCode, onCannotListen }: {
   // Speech, the flag the button animates on, and the silent-switch note all come
   // from the one place every speaking button in the app uses.
   const { speak, speaking, unavailable } = useSpeech();
-  const say = useCallback((rate: number) => { void speak(text, { languageCode, rate }); }, [speak, text, languageCode]);
+  // Whose voice, and what language when the card does not say: the lesson's.
+  const lesson = useContext(LessonSpeech);
+  const language = languageCode || lesson.language;
+  const voice = lesson.voice;
+  const say = useCallback((rate: number) => { void speak(text, { languageCode: language, rate, voice }); }, [speak, text, language, voice]);
   useEffect(() => { say(speechRate.natural); }, [say]);
 
   // Neither button is offered until the word has been said at speaking pace once.

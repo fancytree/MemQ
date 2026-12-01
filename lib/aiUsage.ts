@@ -38,15 +38,15 @@ export async function getCreditsSpent(userId: string): Promise<number | null> {
   return creditsSpent(Object.fromEntries(CREDIT_FEATURES.map((feature, at) => [feature, counts[at]])));
 }
 
-/** Each use of the month's credits, newest first, for the credits page. The
+/** Each use of credits since `since`, newest first, for the credits page. The
  *  person's own rows only: row-level security decides that. */
-export async function getCreditUses(userId: string, limit = 100): Promise<CreditUse[]> {
+export async function getCreditUses(userId: string, since: string = creditPeriodStart(), limit = 100): Promise<CreditUse[]> {
   const { data, error } = await supabase
     .from('ai_usage')
     .select('id, feature, created_at')
     .eq('user_id', userId)
     .in('feature', [...CREDIT_FEATURES])
-    .gte('created_at', creditPeriodStart())
+    .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error || !data) return [];

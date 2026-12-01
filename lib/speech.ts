@@ -21,10 +21,18 @@
  *   is set to play in silent mode, and the switch stops mattering.
  *
  * What is left is a note that is true when it appears.
+ *
+ * Whose voice it is: a recording in a neural voice where there is one
+ * (lib/cloudSpeech.ts — fetched once, then kept on the phone), and the phone's
+ * own voice where there is not, or not yet, or no network. The phone's voice
+ * was all there was until recordings; outside English it is the weaker of the
+ * two by a distance, which is why it is now the fallback and not the default.
+ * A button cannot tell which it got, and does not need to.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AudioPlayer } from 'expo-audio';
 
 /** Loaded on use, so a development build without ExpoSpeech still opens. */
 function speechModule() {
@@ -36,6 +44,14 @@ function speechModule() {
 function audioModule() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('expo-audio') as typeof import('expo-audio');
+}
+
+/** Recordings. Loaded on use like the rest — and because it reaches for the
+ *  network and the file system, which the tests of this file's rules have no
+ *  use for. */
+function cloudModule() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('@/lib/cloudSpeech') as typeof import('@/lib/cloudSpeech');
 }
 
 /** How loud the phone is set. A module of this repo's own: see its Swift for
@@ -107,8 +123,97 @@ async function outputVolume(): Promise<number | null> {
   }
 }
 
+/** Which asking is the current one. Every word spoken, and every stop, takes
+ *  the next number. Finding a recording takes a moment, and whoever was waiting
+ *  on one looks at this when it arrives: if the number has moved on, somebody
+ *  has asked for something else since, and the recording is not played. */
+let turn = 0;
+
+/** The recording being played, and what its button is owed when it ends — by
+ *  finishing, or by being cut off for the next word. */
+let player: AudioPlayer | null = null;
+let playerEnded: (() => void) | null = null;
+
+function stopRecording() {
+  const was = player;
+  const ended = playerEnded;
+  player = null;
+  playerEnded = null;
+  try { was?.pause(); was?.remove(); } catch { /* it had already gone */ }
+  ended?.();
+}
+
+/** How long a recording has to start making sound before it is given up on. A
+ *  file on the phone is ready in a few milliseconds; one that is not ready in
+ *  this long is not going to be. */
+const RECORDING_START = 2500;
+
+/**
+ * Play a recording. `onEnd` is called once, however it ends. `onBroken` is
+ * called instead when it never started — a file cut short on its way here —
+ * and the caller says the word some other way.
+ */
+function playRecording(uri: string, onEnd: () => void, onBroken: () => void): boolean {
+  try {
+    const next = audioModule().createAudioPlayer({ uri });
+    let started = false;
+    const listening = next.addListener('playbackStatusUpdate', (status) => {
+      if (status.playing || status.currentTime > 0) started = true;
+      if (status.didJustFinish && player === next) stopRecording();
+    });
+    const watchdog = setTimeout(() => {
+      if (started || player !== next) return;
+      // Taken down without telling the button it ended: it has not, yet.
+      playerEnded = null;
+      clearTimeout(watchdog);
+      try { listening.remove(); } catch { /* removed with the player */ }
+      stopRecording();
+      onBroken();
+    }, RECORDING_START);
+    player = next;
+    playerEnded = () => {
+      clearTimeout(watchdog);
+      try { listening.remove(); } catch { /* removed with the player */ }
+      onEnd();
+    };
+    next.play();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How long to wait for a recording before the phone says the word itself.
+ *
+ *  One that is already on the phone is there at once, and one that somebody has
+ *  already had recorded is a small download. The wait is only ever felt for a
+ *  word nobody has heard before, on a slow connection — and then the word is
+ *  still said, and the recording is there the next time, because the fetch is
+ *  left to finish.
+ *
+ *  It was three seconds, and measured against the server that was too close:
+ *  recording a word nobody has heard takes between two and three and a half —
+ *  so on a page of cards just made, where every word is new, the phone's voice
+ *  won the race about as often as it lost. The screens that make cards now ask
+ *  for their recordings as the cards arrive (warmRecordings), which is the
+ *  real answer; this is the margin for the one that was pressed first. */
+const RECORDING_WAIT = 4500;
+
+function recordingWithin(
+  text: string, languageCode: string | undefined, rate: number, voice: SpeakOptions['voice'],
+): Promise<string | null> {
+  try {
+    const found = cloudModule().recordingFor(text, languageCode, rate <= SLOW_BELOW ? 'slow' : 'natural', voice);
+    return Promise.race([found, new Promise<null>((resolve) => { setTimeout(() => resolve(null), RECORDING_WAIT); })]);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
 /** Stop whatever is being said. Safe where speech was never available. */
 export function stopSpeaking() {
+  turn += 1;
+  stopRecording();
   try { void speechModule().stop(); } catch { /* nothing was speaking */ }
 }
 
@@ -236,7 +341,17 @@ const VOLUME_POLL = 350;
  */
 export const speechRate = { natural: 0.9, slow: 0.25 } as const;
 
-export type SpeakOptions = { languageCode?: string; rate?: number };
+/** A recording comes at two paces, not at any rate: at or under this it is the
+ *  slow one. Halfway between the two rates anything asks for. */
+const SLOW_BELOW = 0.5;
+
+export type SpeakOptions = {
+  languageCode?: string;
+  rate?: number;
+  /** Whose voice, for a recording: the lesson's (lib/lessonVoice.ts). Absent:
+   *  the one chosen last. The phone's own voice has no such choice. */
+  voice?: import('@/lib/cloudSpeech').SpeechVoice;
+};
 
 /**
  * `speaking` is true from the moment speech starts until it finishes, is stopped
@@ -259,23 +374,45 @@ export function useSpeech() {
     };
   }, []);
 
+  /** The last asking this button made. An earlier word of its own that ends
+   *  late — cut off by the next press — must not put out the light the next
+   *  one has just lit. */
+  const latest = useRef(0);
+
   const speak = useCallback(async (text: string, options: SpeakOptions = {}) => {
     const spoken = text.trim();
     if (!spoken) return;
     const language = options.languageCode?.trim();
+    const rate = options.rate ?? speechRate.natural;
+    // Before anything is waited for, so that a word still being fetched for
+    // somebody else is not played over this one when it turns up.
+    turn += 1;
+    const asked = turn;
+    latest.current = asked;
+    const settle = () => { if (live.current && latest.current === asked) setSpeaking(false); };
     try {
       await playThroughSilence();
       const Speech = speechModule();
+      stopRecording();
       await Speech.stop();
-      if (!live.current) return;
+      if (!live.current || turn !== asked) return;
       speaker = mine.current;
       setSpeaking(true);
-      const settle = () => { if (live.current) setSpeaking(false); };
-      Speech.speak(spoken, {
+
+      const sayWithPhone = () => Speech.speak(spoken, {
         ...(language ? { language } : {}),
-        rate: options.rate ?? speechRate.natural,
+        rate,
         onDone: settle, onStopped: settle, onError: settle,
       });
+
+      const recording = await recordingWithin(spoken, language, rate, options.voice);
+      // Somebody asked for something else while this was being found.
+      if (!live.current || turn !== asked) { settle(); return; }
+      const played = recording !== null && playRecording(recording, settle, () => {
+        try { cloudModule().forgetRecording(recording); } catch { /* nothing to forget */ }
+        if (turn === asked && live.current) sayWithPhone(); else settle();
+      });
+      if (!played) sayWithPhone();
     } catch {
       if (live.current) { setUnavailable(true); setSpeaking(false); }
       return;

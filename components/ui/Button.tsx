@@ -64,6 +64,10 @@ type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
   /** Only for a button on its own artwork, where the app's canvas colours do not
    *  apply — the welcome screens. A variant covers every button on a normal page. */
   tone?: { shell: string; face: string; label: string };
+  /** No lip: the face alone, which dims when pressed instead of going down. For a
+   *  button inside a coloured card that already stands up on a lip of its own —
+   *  a second lip on the button inside it is one raised thing on another. */
+  flat?: boolean;
   /** Where the button sits, not how it looks. */
   style?: StyleProp<ViewStyle>;
   labelStyle?: StyleProp<TextStyle>;
@@ -71,7 +75,7 @@ type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
 
 export function Button({
   label, size = 'lg', variant = 'primary', width = 'full',
-  icon, iconEnd, loading = false, disabled, tone, style, labelStyle,
+  icon, iconEnd, loading = false, disabled, tone, flat = false, style, labelStyle,
   accessibilityLabel, accessibilityState, ...props
 }: ButtonProps) {
   const blocked = disabled || loading;
@@ -84,8 +88,8 @@ export function Button({
     : (variant === 'primary' || variant === 'danger') && size !== 'sm' ? token.lip.lead
     : token.lip.control;
 
-  // Without a surface there is no lip to use up, so pressing dims the word instead.
-  if (surfaceless) {
+  // Without a lip there is nothing to use up, so pressing dims it instead.
+  if (surfaceless || flat) {
     return (
       <Pressable
         {...props}
@@ -96,7 +100,12 @@ export function Button({
         hitSlop={8}
         style={({ pressed }) => [
           styles.bare,
-          { minHeight: Math.max(shape.height, interaction.minTarget), gap: shape.gap },
+          surfaceless
+            ? { minHeight: Math.max(shape.height, interaction.minTarget), gap: shape.gap }
+            : {
+                height: shape.height, gap: shape.gap, paddingHorizontal: shape.paddingHorizontal,
+                borderRadius: token.radius, backgroundColor: paint.face,
+              },
           width === 'hug' && styles.hug,
           pressed && styles.pressed,
           blocked && styles.blocked,

@@ -92,7 +92,7 @@ export default function LessonListCard({
 
       {/* 标题区 */}
       <View style={styles.titleSection}>
-        <Text style={styles.title}>{lesson.name}</Text>
+        <Text style={styles.title} numberOfLines={2}>{lesson.name}</Text>
         {lesson.description && (
           <Text style={styles.description} numberOfLines={2}>
             {lesson.description}

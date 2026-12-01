@@ -37,6 +37,9 @@ export type StepKind = 'flip' | 'recognize' | 'produce';
 
 type Shared = {
   termId: string;
+  /** The lesson the card is in: a round can draw on several, and each reads its
+   *  cards in its own voice (lib/lessonVoice.ts). */
+  lessonId: string;
   topic: string;
   explain?: string;
   languageData?: LanguageCardData;
@@ -204,7 +207,7 @@ function optionsFrom(answer: string, candidates: string[], random: () => number,
   return { opts, correct: opts.indexOf(right) };
 }
 
-const languageOf = (term: RoundTerm): LanguageCardData | undefined =>
+export const languageOf = (term: RoundTerm): LanguageCardData | undefined =>
   term.language_data ? normalizeLanguageData(term.language_data) : undefined;
 
 /** Word, phrase, grammar — or knowledge, for a card that is not in a language lesson. */
@@ -215,6 +218,7 @@ export function cardKind(term: RoundTerm): LanguageKind | 'knowledge' {
 
 const shared = (term: RoundTerm, context: RoundContext): Shared => ({
   termId: term.id,
+  lessonId: term.lesson_id,
   topic: context.topicByLesson[term.lesson_id] || 'Lesson',
   explain: term.explanation?.trim() || undefined,
   languageData: languageOf(term),

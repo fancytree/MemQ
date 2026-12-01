@@ -20,11 +20,15 @@ import { EdBase } from '@/components/EdBase';
 import { HomeAsset } from '@/components/HomeAsset';
 import { MascotRig, RIG_HAND_LINE } from '@/components/mascot/rig/MascotRig';
 import { SectionLabel } from '@/components/SectionLabel';
-import { LanguageCardDetails, LanguageCardEditor } from '@/components/LanguageCardFields';
+import { LanguageCardDetails, LanguageCardEditor, TermSound } from '@/components/LanguageCardFields';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { CreditsLine } from '@/components/CreditsLine';
-import { canAfford } from '@/lib/aiCredits';
+import { canAfford, CREDIT_COST } from '@/lib/aiCredits';
 import { AIRefused, callAI } from '@/lib/aiUsage';
+import { deviceLanguage } from '@/lib/deviceLanguage';
+import { learnHint } from '@/lib/learnHint';
+import { useKeyboardReveal } from '@/lib/useKeyboardReveal';
+import { warmNewCards } from '@/lib/cloudSpeech';
 import { useCredits } from '@/lib/useCredits';
 import { safeBack } from '@/lib/safeBack';
 import { setPendingTerms } from '@/lib/createStore';
@@ -34,8 +38,11 @@ import { LanguageCardData, hasLanguageData, normalizeLanguageData } from '@/lib/
 import { space, radius, type, fonts } from '@/theme';
 import { IconButton } from '@/components/ui/IconButton';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Snackbar, type SnackMessage } from '@/components/ui/Snackbar';
+import { looksLikeLanguageLearning } from '@/lib/languageIntent';
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -123,6 +130,15 @@ export default function CreateScreen() {
   const { isPro, showPaywall } = useSubscription();
   const [prompt, setPrompt] = useState('');
   const [learningMode, setLearningMode] = useState<'language' | 'knowledge'>('knowledge');
+  /* Turned on for them when what they type is a language (lib/languageIntent.ts),
+   * said in a snackbar with Undo, and shown happening: the card swells as the
+   * switch slides (`nudge`). Once per thing typed: after it has been turned for
+   * them ('offered', whether they kept it or pressed Undo) it is not turned again
+   * until the box is emptied, since emptying it is starting on something else.
+   * Once they have touched the switch themselves ('chosen') it is theirs for good. */
+  const modeSettled = useRef<'offered' | 'chosen' | null>(null);
+  const [nudge, setNudge] = useState(0);
+  const [snack, setSnack] = useState<SnackMessage | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [cards, setCards] = useState<GeneratedCard[]>([]);
   const [generatedMode, setGeneratedMode] = useState<'language' | 'knowledge' | null>(null);
@@ -140,11 +156,17 @@ export default function CreateScreen() {
    * asking for something the server would refuse. */
   const { credits, refresh: refreshCredits, spend } = useCredits();
   const genExhausted = !isPro && !canAfford(credits, 'lesson_generate');
+  // The box, its actions and the credits line stay above the keyboard.
+  const reveal = useKeyboardReveal();
 
 
   const isGenerating = phase === 'generating';
-  // What these cards were made from, handed to the naming screen so it can open with
-  // a title already in the box rather than an empty one.
+  // The title and description their own AI wrote, when cards were pasted in from
+  // it: handed to the naming screen, which opens with them in the boxes. They sum
+  // up the cards; what was typed here is a request, and only a fallback.
+  const [replied, setReplied] = useState<{ name?: string; description?: string } | null>(null);
+  // The name of a PDF the cards were made from, for the same box when there is
+  // nothing else to call the lesson.
   const [sourceName, setSourceName] = useState('');
 
   /* A reply from their own AI, pasted into this box. It is already cards, so it
@@ -212,7 +234,38 @@ export default function CreateScreen() {
     return true;
   };
 
+  /** Turns Language on when what was typed is a language to learn and nothing
+   *  has been made yet. Returns whether it did. */
+  const offerLanguage = (text: string): boolean => {
+    if (modeSettled.current || learningMode !== 'knowledge' || cards.length || imported.length) return false;
+    if (cardReplyCount(text) || !looksLikeLanguageLearning(text)) return false;
+    modeSettled.current = 'offered';
+    setLearningMode('language');
+    setNudge((n) => n + 1);
+    setSnack({
+      id: Date.now(), message: 'Learning a language? Language is on.',
+      action: { label: 'Undo', onPress: () => setLearningMode('knowledge') },
+    });
+    return true;
+  };
+
+  // While they type, once they pause: so the switch is on before Generate.
+  useEffect(() => {
+    if (!prompt.trim()) {
+      if (modeSettled.current === 'offered') modeSettled.current = null;
+      return;
+    }
+    if (modeSettled.current) return;
+    const timer = setTimeout(() => offerLanguage(prompt), 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prompt]);
+
   const generate = () => {
+    // Asked for, so the typing is over: the keyboard goes, and what was asked
+    // for has the screen to arrive on. With nothing typed it stays — the next
+    // thing the person does is type.
+    if (prompt.trim()) Keyboard.dismiss();
     void (async () => {
       if (!prompt.trim()) { dialog('Tip', 'Please enter text or a topic first'); return; }
       // A reply from their own AI is already cards, so it is read here instead of
@@ -220,23 +273,33 @@ export default function CreateScreen() {
       // credit check and before anything is marked as generating.
       if (cardReplyCount(prompt)) {
         const reply = parseImport(prompt);
-        if (reply.lesson.learning_mode) setLearningMode(reply.lesson.learning_mode);
+        if (reply.lesson.learning_mode) {
+          // Their AI said these are language cards: said, and seen, the same way.
+          if (reply.lesson.learning_mode === 'language' && learningMode === 'knowledge') {
+            setNudge((n) => n + 1);
+            setSnack({ id: Date.now(), message: 'These are language cards. Language is on.' });
+          }
+          modeSettled.current = 'chosen';
+          setLearningMode(reply.lesson.learning_mode);
+        }
         setImported((listed) => addPasted(listed, reply));
-        if (reply.lesson.name) setSourceName(reply.lesson.name);
+        if (reply.lesson.name) setReplied((first) => first ?? reply.lesson);
         setPrompt('');
         setBoxKey((key) => key + 1);
         return;
       }
       if (genExhausted) { void showPaywall(); return; }
+      // Pressed before the pause that would have turned it on.
+      const mode = offerLanguage(prompt) ? 'language' : learningMode;
       setPhase('generating');
       try {
         const data = await callAI<{ results?: unknown }>(
-          learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
-          { type: 'topic', content: prompt.trim() }, 'Failed to generate cards',
+          mode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
+          { type: 'topic', content: prompt.trim(), learner_language: deviceLanguage() }, 'Failed to generate cards',
         );
         const results: Array<{ term: string; definition: string; explanation?: string; language_data?: LanguageCardData }> =
           Array.isArray(data?.results) ? data.results : [];
-        setGeneratedMode(learningMode);
+        setGeneratedMode(mode);
         setCards(results.map((item, i) => ({
           n: String(i + 1).padStart(2, '0'),
           tag: 'AI Generated',
@@ -246,6 +309,8 @@ export default function CreateScreen() {
           languageData: normalizeLanguageData(item.language_data),
         })));
         setPhase('done');
+        // So that the first press of a play button is a recording, not a wait.
+        if (mode === 'language') warmNewCards(results);
         // The server counted it; this keeps the number on screen in step.
         if (results.length) spend('lesson_generate');
       } catch (err) {
@@ -346,7 +411,7 @@ export default function CreateScreen() {
     // generated lesson.
     const data = await callAI<{ results?: Array<{ definition?: string; explanation?: string; language_data?: unknown }> }>(
       learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
-      { type: 'topic', content: term, purpose: 'card' }, 'Failed to generate content',
+      { type: 'topic', content: term, purpose: 'card', learner_language: deviceLanguage() }, 'Failed to generate content',
     );
     const first = data?.results?.[0];
     if (!first || typeof first.definition !== 'string') throw new Error('No result for this term');
@@ -411,7 +476,7 @@ export default function CreateScreen() {
   // can be added later from the lesson's own page. Refusing to make one meant the
   // only way to start was to have the content already.
   const handleSavePress = () => {
-    setPendingTerms(collectTerms(), learningMode, prompt.trim() || sourceName);
+    setPendingTerms(collectTerms(), learningMode, prompt.trim() || sourceName, imported.length ? replied ?? undefined : undefined);
     router.push('/create-name' as any);
   };
 
@@ -441,13 +506,18 @@ export default function CreateScreen() {
       </View>
 
       <ScrollView
+        ref={reveal.scroll}
+        onScroll={reveal.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
         style={styles.contentScroll}
         contentContainerStyle={styles.contentScrollBody}
         showsVerticalScrollIndicator={false}
       >
         <View style={{ paddingHorizontal: layout.screenInline, paddingTop: space[3], paddingBottom: space[3] }}>
           <SectionLabel style={styles.sectionLabel}>Learning mode</SectionLabel>
-          <LearningModeSelector value={learningMode} onChange={setLearningMode} />
+          <LearningModeSelector value={learningMode} nudge={nudge}
+            onChange={(next) => { modeSettled.current = 'chosen'; setLearningMode(next); }} />
         </View>
         {/* Prompt block, with the character resting on its top edge. It watches the
             box while it is empty and thinks while the cards are being written. */}
@@ -460,11 +530,11 @@ export default function CreateScreen() {
             <SectionLabel style={styles.promptHeading}>
               What do you want to learn?
             </SectionLabel>
-            <TextInput accessibilityLabel="Type what you want to learn, paste text, or enter a topic."
+            <TextInput accessibilityLabel={learnHint(learningMode)}
               key={boxKey}
               value={prompt}
               onChangeText={setPrompt}
-              placeholder="Type what you want to learn, paste text, or enter a topic."
+              placeholder={learnHint(learningMode)}
               placeholderTextColor={colors.placeholder}
               multiline
               style={styles.textarea}
@@ -526,9 +596,12 @@ export default function CreateScreen() {
               one only when they are nearly gone (components/CreditsLine). */}
           {credits && (credits.low || !credits.isPro) && (
             <View style={styles.quotaBar}>
-              <CreditsLine credits={credits} always onUpgrade={() => void showPaywall()} style={styles.quotaLine} />
+              <CreditsLine credits={credits} always onUpgrade={() => void showPaywall()} style={styles.quotaLine}
+                uses={{ action: 'Generate', cost: CREDIT_COST.lesson_generate }} />
             </View>
           )}
+        {/* The foot of the card: what is brought clear of the keyboard. */}
+        <View ref={reveal.foot} collapsable={false} onLayout={reveal.again} />
         </Card>
           )} />
         {/* The third way to make cards, and the one with no limit. A card of its
@@ -615,8 +688,11 @@ export default function CreateScreen() {
         </View>}
 
         <View style={{ height: 24 }} />
+        {/* Room to scroll the box clear of the keyboard while it is up. */}
+        <View style={{ height: reveal.room }} />
       </ScrollView>
       <McpSetupSheet visible={showMcp} offerDismiss onClose={() => setShowMcp(false)} />
+      <Snackbar snack={snack} onDone={() => setSnack(null)} />
 
     </EdBase>
   );
@@ -660,6 +736,7 @@ function FullCard({
         )}
       </View>
       <View style={styles.fullCardFace}>
+        {!isEditing && isLanguage && <TermSound term={c.title} data={c.languageData} />}
         {isEditing ? (
           <View>
             <Field label="Term" style={styles.manualInputGroup}
@@ -680,8 +757,15 @@ function FullCard({
             <Text style={styles.exText}>{c.ex}</Text>
           </View>
         )}
-        {!isEditing && isLanguage && <LanguageCardDetails data={c.languageData || {}} term={c.title} />}
+        {!isEditing && isLanguage && <LanguageCardDetails variant="list" data={c.languageData || {}} term={c.title} />}
       </View>
+      {/* A language card is not edited or written again one at a time. It is a
+          word with its reading, its forms and an example that belong together:
+          changing one by hand leaves the rest describing something else, and a
+          card that is wrong is taken out with the bin above. What is asked for
+          again is the set. A knowledge card is a term and a sentence, and
+          keeps both actions. */}
+      {!isLanguage && (
       <View style={isEditing ? styles.manualCardActions : styles.fullCardActions}>
         {isEditing
           ? (['cancel', 'save'] as const).map((key, j) => (
@@ -706,6 +790,7 @@ function FullCard({
               </Pressable>
             ))}
       </View>
+      )}
     </Card>
   );
 }
@@ -770,6 +855,7 @@ function ManualCard({
       <View style={styles.manualCardBody}>
         {row.saved && !row.editing ? (
           <>
+            {isLanguage && <TermSound term={row.term} data={row.languageData} />}
             <View style={styles.meaning}><Text style={styles.fullCardBody}>{row.definition}</Text></View>
             {!!row.explanation && (
               <View style={styles.exBlock}>
@@ -777,7 +863,7 @@ function ManualCard({
                 <Text style={styles.exText}>{row.explanation}</Text>
               </View>
             )}
-            {isLanguage && <LanguageCardDetails data={row.languageData} term={row.term} />}
+            {isLanguage && <LanguageCardDetails variant="list" data={row.languageData} term={row.term} />}
           </>
         ) : (
           <>
