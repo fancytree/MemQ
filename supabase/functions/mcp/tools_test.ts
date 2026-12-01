@@ -195,6 +195,8 @@ Deno.test('tells the AI how to fill every card field, as the app tells its own g
   for (const name of ['draft_cards', 'create_lesson_with_practice', 'add_cards_with_practice']) {
     const tool = data.result.tools.find((entry: { name: string }) => entry.name === name);
     // Only where a new lesson is made: adding to a lesson keeps that lesson's type.
+    if (name === 'draft_cards') assert(/do not call this yet: ask the person/.test(tool.description) && /offering choices to tap/.test(tool.description), 'draft_cards does not say to ask, with choices where it can, before drafting');
+    if (name !== 'add_cards_with_practice') assert(/Never name it for where the cards came from/.test(tool.inputSchema.properties.name?.description), `${name}: name does not say to name the subject`);
     if (name !== 'add_cards_with_practice') assert(/ask them one short question/.test(tool.inputSchema.properties.learning_mode?.description), `${name}: learning_mode does not say to ask when unclear`);
     const card = open(tool.inputSchema.properties.cards.items as Schema);
     for (const field of ['term', 'definition', 'explanation', 'language_data']) {

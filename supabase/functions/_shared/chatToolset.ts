@@ -36,7 +36,7 @@ import { parseComponentProps, type ChatComponentName } from './chatComponents.ts
 import { CHAT_TOOLS, type ChatMode } from './chatModes.ts';
 import { TOPIC_MAX, type DraftCard, type DraftLessonArgs, type DraftResult } from './draftLesson.ts';
 import { resolveLesson, type KnownLesson, type Shelf } from './chatLessons.ts';
-import { LESSON_KIND_RULE } from './memqTools.ts';
+import { ASK_KIND_FIRST, LESSON_KIND_RULE, LESSON_NAME_RULE } from './memqTools.ts';
 
 export type ToolResult =
   | { kind: 'data'; value: unknown }
@@ -96,8 +96,8 @@ const draftCardsInput = z.object({
   lesson: lessonArg.optional()
     .describe('Handle of the lesson on their list these belong in, when one clearly fits. Omit for a new lesson.'),
   new_lesson: z.object({
-    name: z.string().trim().min(1).max(80).describe('Short, like a title.'),
-    description: z.string().trim().max(200).optional().describe('One line on what it covers.'),
+    name: z.string().trim().min(1).max(80).describe('Short, like a title. ' + LESSON_NAME_RULE),
+    description: z.string().trim().max(200).optional().describe('One line on what it covers, not where it came from.'),
   }).strict().optional()
     .describe('When no lesson on their list fits.'),
 }).strict();
@@ -161,7 +161,7 @@ function listCards(deps: ToolsetDeps): ChatTool {
 function draftCards(deps: ToolsetDeps): ChatTool {
   return {
     name: 'draft_cards',
-    description: 'Draft cards and show them to the person to choose from. This does all of it: you never write cards out yourself. Nothing is saved until they keep them. After calling it the turn is over.',
+    description: ASK_KIND_FIRST + ' Draft cards and show them to the person to choose from. This does all of it: you never write cards out yourself. Nothing is saved until they keep them. After calling it the turn is over.',
     parameters: schemaOf(draftCardsInput),
     run: async (args) => {
       const input = checked(draftCardsInput, args);

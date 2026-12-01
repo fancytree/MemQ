@@ -55,6 +55,14 @@ export const exampleWithNote = (text: string) => TRAILING_NOTE.test(text);
 // facts as words to spell and hear. When the request could be either, a question
 // costs the person one reply; a wrong guess costs them the draft.
 export const LESSON_KIND_RULE = 'language when the person wants to learn to use a language: its words, phrases or grammar. knowledge for facts and ideas, including facts about a language or a country (its history, culture, linguistics), and for material that only happens to be written in another language. When the request could be either, such as "Japanese food" or notes in a foreign language, ask them one short question before drafting: do they want to learn the words themselves, or learn about the subject? When the conversation holds both, such as words to learn alongside facts to learn, ask before drafting: one lesson is one kind, so ask which to make first, and offer the other as a second lesson afterwards. When it is clear, decide without asking.';
+// A lesson is found again later by its name, on a list of many. A name that says
+// where the material came from ("English from Our Conversation") says nothing once
+// the conversation is gone. Shared with the in-app chat, like the rule above.
+// The question has to come before the draft, and a model decides whether to call a
+// tool from the tool's own description before it reads any field's. So the drafting
+// tools say it themselves, not only the learning_mode field.
+export const ASK_KIND_FIRST = 'Before drafting cards for a new lesson, decide whether it is a language lesson or a knowledge lesson. If the request could be either, such as "Japanese food", or the conversation holds both, do not call this yet: ask the person one short question (learn the words themselves, or learn about the subject?) and draft after they answer. If you have your own way of offering choices to tap, offer the two as choices; otherwise ask in one short line.';
+export const LESSON_NAME_RULE = 'Name the lesson for what its cards teach, as a person would title a notebook: "Restaurant Italian", "Japanese greetings", "The French Revolution". Work out what the conversation or material is about and name that. Never name it for where the cards came from or who made them, such as "English from Our Conversation", "Words from this chat", "Chat notes" or "My new lesson".';
 const languageData = z.object({
   kind: z.enum(['word', 'phrase', 'grammar']).optional()
     .describe('word for a single word, phrase for a multi-word expression or idiom, grammar for a pattern or construction. Decides how the card is practised: a grammar card is practised by using it, not by spelling or listening.'),
@@ -98,7 +106,7 @@ const languageRule = 'Use the language the user requested for explanations and q
 // Both consumers need this and neither should carry it alone: an external AI reads
 // it off the tool, and the in-app chat gets the same text in its tool definitions.
 // Said once here rather than in two system prompts that would drift apart.
-const existingLessonRule = ' Before creating a lesson, list the user’s lessons first and prefer adding the cards to a suitable existing one; create a new lesson only when none fits, and give it a name and description drawn from what the user asked for.';
+const existingLessonRule = ' Before creating a lesson, list the user’s lessons first and prefer adding the cards to a suitable existing one; create a new lesson only when none fits, and give it a name and a one-line description of what the cards teach. ' + LESSON_NAME_RULE;
 // Keep in sync with lib/practiceRound.ts: CJK and full-width characters count twice.
 const OPTION_DISPLAY_LIMIT = 60;
 const RECALL_DISPLAY_LIMIT = 100;
@@ -186,7 +194,7 @@ const LESSON_SCAN = 500;
 // the content, says what it found, and hands the whole of it to a view.
 const draftCardsInput = z.object({
   lesson_id: z.uuid().optional().describe('The existing lesson these cards belong in. Omit for a new lesson.'),
-  name: z.string().trim().min(1).max(160).optional().describe('The new lesson’s name, when lesson_id is omitted.'),
+  name: z.string().trim().min(1).max(160).optional().describe('The new lesson’s name, when lesson_id is omitted. ' + LESSON_NAME_RULE),
   description: optionalText(2000).describe('New lesson only.'),
   learning_mode: z.enum(['knowledge', 'language']).optional().describe('New lesson only; an existing lesson keeps its own. ' + LESSON_KIND_RULE),
   cover_style: coverStyle.nullable().optional(),
@@ -357,7 +365,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'create_lesson',
       title: 'Create a lesson',
       description: languageRule + existingLessonRule + ' Create an empty lesson or cards without bundled questions only when requested. Prefer create_lesson_with_practice when creating cards so every card and its generated questions are saved together. Use language mode for language learning. Use the returned card IDs to generate and save relevant practice questions using add_practice_questions.',
-      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: z.array(card).max(100).default([]) }),
+      input: z.object({ name: z.string().trim().min(1).max(160).describe(LESSON_NAME_RULE), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: z.array(card).max(100).default([]) }),
       annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
@@ -368,7 +376,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'create_lesson_with_practice',
       title: 'Create a lesson with practice',
       description: languageRule + existingLessonRule + ' Use your own model to create a lesson and cards with grounded practice questions, then save them together atomically. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' The learner sees the correct option and three sampled distractors. Generate the content in the user’s requested language; never invent facts that the source does not support.',
-      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: cardsWithPractice }),
+      input: z.object({ name: z.string().trim().min(1).max(160).describe(LESSON_NAME_RULE), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: cardsWithPractice }),
       annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
@@ -520,7 +528,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
     tool({
       name: 'draft_cards',
       title: 'Draft cards to choose from',
-      description: languageRule + existingLessonRule + ' Write cards with their practice questions and show them to the person to choose from. Use this whenever they ask for cards, for a new lesson or one they have. Nothing is saved by this call. Where MemQ’s view is shown, the person ticks the cards they want and saves there: do not list the cards again in your reply. Where it is not, ask which cards to keep, then save those with create_lesson_with_practice or add_cards_with_practice. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' Never invent facts the source does not support.',
+      description: ASK_KIND_FIRST + ' ' + languageRule + existingLessonRule + ' Write cards with their practice questions and show them to the person to choose from. Use this whenever they ask for cards, for a new lesson or one they have. Nothing is saved by this call. Where MemQ’s view is shown, the person ticks the cards they want and saves there: do not list the cards again in your reply. Where it is not, ask which cards to keep, then save those with create_lesson_with_practice or add_cards_with_practice. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' Never invent facts the source does not support.',
       input: draftCardsInput, annotations: readOnly, view: 'card-drafts',
       run: async ({ lesson_id, name, description, learning_mode, cover_style, cards }) => {
         const lesson = lesson_id ? await ownedLesson(lesson_id) : null;
