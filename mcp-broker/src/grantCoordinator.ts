@@ -2,8 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { abandonRefresh, beginRefresh, finishRefresh, pendingExpired, permitsRequest, requireReconnect, revokeGrant, type GrantState } from './grantState.js';
 
 /**
- * Prototype only: callers must encrypt and authenticate sessions before RPC.
- * This object is not bound to the broker until every OAuth path is coordinated.
+ * One per connection: the strongly consistent record of whether it may be used.
+ * Production runs every OAuth path through it (BROKER_COORDINATED). Callers must
+ * encrypt and authenticate sessions before RPC; it never sees a raw credential.
  */
 type RecordValue = { state: GrantState; sealedSession: string | null; clientId?: string; pendingExpiresAt?: number; grantCleanupAt?: number; refreshDeadline?: number; refreshBounds?: { expires: number; retained: number }; boundRefresh?: boolean; currentRefreshDigest?: string };
 const REFRESH_TIMEOUT_MS = 2 * 60_000;

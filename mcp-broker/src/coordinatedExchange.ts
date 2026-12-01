@@ -7,8 +7,8 @@ type ExchangeInput = { grantType: string; userId: string; grantId: string; clien
 type SafeProps = { kind: 'memq-coordinated-grant-v1'; owner: string; grant: string };
 
 /**
- * Adapter for provider-verified exchange metadata. Wired only to the local
- * experiment; every token revocation path must be coordinated before release.
+ * Adapter for provider-verified exchange metadata, on the coordinated path that
+ * production runs (BROKER_COORDINATED) and the local experiment it grew from.
  */
 export async function coordinatedExchange(
   input: ExchangeInput, resolve: (grant: string) => Coordinator, key: string,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disposable local project only: never point this test at a hosted project."""
-import base64, hashlib, html, http.cookiejar, json, os, re, secrets, subprocess, sys, urllib.parse, urllib.request, urllib.error
+import base64, hashlib, html, http.cookiejar, json, os, re, secrets, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 project=os.environ.get('MEMQ_MCP_TEST_WORKDIR','/private/tmp/memq-oauth-local')
@@ -13,7 +13,7 @@ port=int(os.environ.get('MEMQ_BROKER_TEST_PORT','8787'))
 assert 1024 <= port <= 65535
 broker=f'http://127.0.0.1:{port}'
 callback='http://127.0.0.1:18473/oauth/callback'
-status=json.loads(subprocess.check_output(['npx','--offline','--yes','supabase@latest','status','--output','json','--workdir',project],env=dict(os.environ,NPM_CONFIG_CACHE=os.environ.get('NPM_CONFIG_CACHE','/private/tmp/memq-npm-cache')),stderr=subprocess.DEVNULL))
+status=json.loads(subprocess.check_output([*(os.environ.get('MEMQ_SUPABASE_CLI','').split() or ['npx','--offline','--yes','supabase@latest']),'status','--output','json','--workdir',project],env=dict(os.environ,NPM_CONFIG_CACHE=os.environ.get('NPM_CONFIG_CACHE','/private/tmp/memq-npm-cache')),stderr=subprocess.DEVNULL))
 key=status.get('ANON_KEY') or status['PUBLISHABLE_KEY']
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None
@@ -422,18 +422,20 @@ if os.environ.get('MEMQ_COORDINATED_TEST') == '1':
  first_entries=[x for x in obj(broker+'/connections',bearer=direct)['connections'] if x['name']=='Repeated client authorization test']
  assert len(first_entries)==1,first_entries
  repeat_second=authorize(direct,repeat_client['client_id'])
- repeat_entries=[x for x in obj(broker+'/connections',bearer=direct)['connections'] if x['name']=='Repeated client authorization test']
- assert len(repeat_entries)==2,repeat_entries
- mcp('list_lessons',{},repeat_first['access_token'])
- mcp('list_lessons',{},repeat_second['access_token'])
- request(broker+'/connections/'+first_entries[0]['id'],'DELETE',bearer=direct)
+ # Connecting the same app again replaces its earlier connection (decided
+ # 2026-11-24). It happens just after the new tokens are issued, so allow it a
+ # moment to land.
+ for _ in range(50):
+  repeat_entries=[x for x in obj(broker+'/connections',bearer=direct)['connections'] if x['name']=='Repeated client authorization test']
+  if len(repeat_entries)==1 and repeat_entries[0]['id']!=first_entries[0]['id']: break
+  time.sleep(0.1)
+ assert len(repeat_entries)==1 and repeat_entries[0]['id']!=first_entries[0]['id'],repeat_entries
  try:
   mcp('list_lessons',{},repeat_first['access_token'])
-  raise AssertionError('Disconnected first authorization remained active')
+  raise AssertionError('Replaced authorization remained active')
  except RuntimeError as e:
   assert ': 401 ' in str(e),str(e)
  mcp('list_lessons',{},repeat_second['access_token'])
- assert len([x for x in obj(broker+'/connections',bearer=direct)['connections'] if x['name']=='Repeated client authorization test'])==1
  pending_client=register(broker,'Pending authorization test',callback)
  pending=authorize(direct,pending_client['client_id'],pending=True)
  pending_grant=next(x['id'] for x in obj(broker+'/connections',bearer=direct)['connections'] if x['name']=='Pending authorization test')

@@ -16,7 +16,8 @@ repo = Path(__file__).resolve().parents[1]
 broker_source = repo / 'mcp-broker'
 assert (broker_source / 'node_modules/.bin/wrangler').exists(), 'Install the broker dependencies first'
 task_env = {**os.environ, 'NPM_CONFIG_CACHE': os.environ.get('NPM_CONFIG_CACHE', '/private/tmp/memq-npm-cache'), 'WRANGLER_SEND_METRICS': 'false'}
-cli = ['npx', '--offline', '--yes', 'supabase@latest']
+# MEMQ_SUPABASE_CLI=supabase uses an installed CLI when the offline npm cache is empty.
+cli = os.environ.get('MEMQ_SUPABASE_CLI', '').split() or ['npx', '--offline', '--yes', 'supabase@latest']
 
 # Refuse to start if any configured test port is already used. Never stop an
 # existing project to make room. This check is advisory; startup must still fail
@@ -58,7 +59,7 @@ try:
     for name in ('20261113090000_add_lesson_cover_style.sql', '20261113100000_add_mcp_create_lesson.sql', '20261113120000_add_mcp_update_card.sql', '20261113130000_add_mcp_practice_questions.sql', '20261113140000_add_mcp_cards_with_practice.sql', '20261113150000_track_practice_revision.sql'):
         shutil.copy2(repo / 'supabase/migrations' / name, migrations / name)
     shutil.copy2(repo / 'supabase/tests/mcp_oauth_real_auth_fixture.sql', migrations / '20261113160000_oauth_test_fixture.sql')
-    shutil.copy2(repo / 'supabase/migrations/20261115130000_add_review_events.sql', migrations / '20261115130000_add_review_events.sql')
+    shutil.copy2(repo / 'supabase/migrations/20261115123759_add_review_events.sql', migrations / '20261115123759_add_review_events.sql')
     shutil.copy2(repo / 'supabase/audits/mcp_oauth_rls_candidate.sql', migrations / '20261115140000_oauth_candidate.sql')
     broker = root / 'broker'
     broker.mkdir()
@@ -119,4 +120,8 @@ finally:
             raise RuntimeError(f'Could not stop isolated project {project_id}; inspect it before retrying')
     if log:
         log.close()
+        # MEMQ_E2E_LOG=<path> keeps the run's log, which is otherwise deleted with
+        # the disposable project. It holds only throwaway local values.
+        if os.environ.get('MEMQ_E2E_LOG'):
+            shutil.copy2(root / 'test.log', os.environ['MEMQ_E2E_LOG'])
     shutil.rmtree(root)

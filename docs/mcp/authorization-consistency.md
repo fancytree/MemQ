@@ -1,4 +1,7 @@
-# Authorization consistency design (local experiment only)
+# Authorization consistency design
+
+> 2026-12-01: the coordinated, indexed path described below is now the production mode (`BROKER_COORDINATED=true`), gated on HTTPS origin and upstream, both Durable Object bindings, a valid session key and `global_fetch_strictly_public`. Reconnecting the same app now replaces its earlier connections instead of keeping them separate. See `production-broker.zh-CN.md` for the deploy steps and what is still unverified. The notes below record how the path was built and tested locally; their "local only" caveats about multi-location behaviour still apply until the staging verification is done.
+
 
 The broker is disabled by default. `COORDINATED_LOCAL_TEST=true` is restricted to local HTTP broker and Supabase URLs and is an integration experiment, not a production release path. Never connect it to real accounts.
 

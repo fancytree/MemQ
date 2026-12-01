@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
-/** Local experiment only. The caller must authenticate the owner before every RPC. */
+/** One per user: the connections they have, listed without reading eventually
+ *  consistent KV. The caller must authenticate the owner before every RPC. */
 export class ConnectionIndex extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);

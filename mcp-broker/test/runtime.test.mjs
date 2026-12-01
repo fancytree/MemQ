@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localCimdAllowed, localCoordinatorTestAllowed, validSessionEncryptionKey, validateBrokerRuntime } from '../dist/runtime.js';
+import { coordinatedProductionAllowed, localCimdAllowed, localCoordinatorTestAllowed, validSessionEncryptionKey, validateBrokerRuntime } from '../dist/runtime.js';
 
 test('client metadata experiment requires each safety guard', () => {
   assert.equal(localCimdAllowed(true, true, true), true);
@@ -42,4 +42,26 @@ test('allows explicitly enabled localhost only with a localhost upstream',()=>{
  assert.equal(validateBrokerRuntime(local,'http://localhost:8787/mcp'),null);
  assert.equal(validateBrokerRuntime({...local,SUPABASE_URL:'https://project.supabase.co'},'http://127.0.0.1:8787/mcp'),null);
  assert.equal(validateBrokerRuntime({...local,SUPABASE_URL:'https://project.supabase.co',BROKER_TEST_ONLY_ALLOW_EVENTUAL_CONSISTENCY:'true'},'http://127.0.0.1:8787/mcp'),null);
+});
+
+test('a coordinated broker may serve a public origin without the eventual-consistency override', () => {
+  const coordinated = { ...good, BROKER_TEST_ONLY_ALLOW_EVENTUAL_CONSISTENCY: undefined };
+  assert.equal(validateBrokerRuntime(coordinated, 'https://mcp.example.com/mcp'), null);
+  assert.equal(validateBrokerRuntime(coordinated, 'https://mcp.example.com/mcp', true), 'https://mcp.example.com');
+  // Being coordinated relaxes nothing else.
+  assert.equal(validateBrokerRuntime({ ...coordinated, BROKER_ORIGIN: 'http://mcp.example.com' }, 'http://mcp.example.com/mcp', true), null);
+  assert.equal(validateBrokerRuntime({ ...coordinated, SUPABASE_URL: 'http://127.0.0.1:55421' }, 'https://mcp.example.com/mcp', true), null);
+  assert.equal(validateBrokerRuntime(coordinated, 'https://evil.example/mcp', true), null);
+  assert.equal(validateBrokerRuntime({ ...coordinated, BROKER_ORIGIN: 'http://127.0.0.1:8787' }, 'http://127.0.0.1:8787/mcp', true), null);
+});
+
+test('the production broker starts only with every safeguard', () => {
+  const all = { coordinator: true, index: true, key: true, strictPublicFetch: true };
+  assert.equal(coordinatedProductionAllowed('https://mcp.example.com', 'https://project.supabase.co', all), true);
+  for (const missing of Object.keys(all)) {
+    assert.equal(coordinatedProductionAllowed('https://mcp.example.com', 'https://project.supabase.co', { ...all, [missing]: false }), false, missing);
+  }
+  assert.equal(coordinatedProductionAllowed('http://mcp.example.com', 'https://project.supabase.co', all), false);
+  assert.equal(coordinatedProductionAllowed('https://mcp.example.com', 'http://127.0.0.1:55421', all), false);
+  assert.equal(coordinatedProductionAllowed('not a url', 'https://project.supabase.co', all), false);
 });
