@@ -20,18 +20,66 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { z } from 'npm:zod@^4.3.6';
 
 const optionalText = (max: number) => z.string().trim().max(max).optional();
+// How to fill each field is said on the field, because practice is built from
+// these values: an external AI has no other way to learn what the app's own
+// generator (generate-vocab-terms) is told. Keep the two in step.
+const relatedWords = (what: string) => z.array(z.string().trim().min(1).max(300)).max(20).optional()
+  .describe(`${what}, in the language being learned: reliable single words or short phrases only. They become answer choices in practice, so leave it out rather than add a doubtful one.`);
+// The voice that speaks a card is chosen by this code, and a language without its
+// region is the thing models most often send ("es", "ja") even when told not to.
+// So the region a learner most likely means is put on here rather than asked for
+// again. A language not listed, or a code that already has more, is left as it is.
+const USUAL_REGION: Record<string, string> = {
+  ar: 'SA', cs: 'CZ', da: 'DK', de: 'DE', el: 'GR', en: 'US', es: 'ES', fi: 'FI', fr: 'FR',
+  he: 'IL', hi: 'IN', hu: 'HU', id: 'ID', it: 'IT', ja: 'JP', ko: 'KR', nb: 'NO', nl: 'NL',
+  pl: 'PL', pt: 'BR', ro: 'RO', ru: 'RU', sv: 'SE', th: 'TH', tr: 'TR', uk: 'UA', vi: 'VN', zh: 'CN',
+};
+export function withRegion(code: string): string {
+  const [language, ...rest] = code.replace(/_/g, '-').split('-').filter(Boolean);
+  if (!language) return code;
+  const lower = language.toLowerCase();
+  if (!rest.length) return USUAL_REGION[lower] ? `${lower}-${USUAL_REGION[lower]}` : lower;
+  // ja-jp → ja-JP; a script (zh-Hans) or anything longer keeps its own spelling.
+  return [lower, ...rest.map((part) => /^[a-z]{2}$/i.test(part) ? part.toUpperCase() : part)].join('-');
+}
+// A translation, reading or note added after the sentence has ended: "Me gusta el
+// queso. — I like cheese." or "先生、おはようございます。(Good morning.)". Practice
+// shows the example as it is, so it would show the translation with it. A dash that
+// opens dialogue ("—Hola—dijo.") does not follow a finished sentence, so it passes.
+const TRAILING_NOTE = /[.!?。！？…]["'”’»」』]?\s*(?:[—–]|-\s|[(（[【])/u;
+export const exampleWithNote = (text: string) => TRAILING_NOTE.test(text);
+// Whether a new lesson is for learning a language or for learning about something.
+// Said once and used by both chats (chatToolset imports it), because the two kinds
+// are drafted and practised differently and a wrong guess is not cheap to undo:
+// a knowledge lesson cannot keep language details, and a language lesson practises
+// facts as words to spell and hear. When the request could be either, a question
+// costs the person one reply; a wrong guess costs them the draft.
+export const LESSON_KIND_RULE = 'language when the person wants to learn to use a language: its words, phrases or grammar. knowledge for facts and ideas, including facts about a language or a country (its history, culture, linguistics), and for material that only happens to be written in another language. When the request could be either, such as "Japanese food" or notes in a foreign language, ask them one short question before drafting: do they want to learn the words themselves, or learn about the subject? When the conversation holds both, such as words to learn alongside facts to learn, ask before drafting: one lesson is one kind, so ask which to make first, and offer the other as a second lesson afterwards. When it is clear, decide without asking.';
 const languageData = z.object({
-  kind: z.enum(['word', 'phrase', 'grammar']).optional(),
-  language_code: optionalText(40), pronunciation: optionalText(500), part_of_speech: optionalText(120),
-  forms: optionalText(1000), example: optionalText(2000),
-  synonyms: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
-  antonyms: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
-  collocations: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
+  kind: z.enum(['word', 'phrase', 'grammar']).optional()
+    .describe('word for a single word, phrase for a multi-word expression or idiom, grammar for a pattern or construction. Decides how the card is practised: a grammar card is practised by using it, not by spelling or listening.'),
+  language_code: z.string().trim().max(40).overwrite(withRegion).optional()
+    .describe('BCP-47 code of the language being learned, with its region, used to pick the voice that speaks the term aloud: ja-JP, not ja (also en-US, es-ES, fr-FR, zh-CN). Without it the listening practice cannot be pronounced right; empty only if truly unsure.'),
+  pronunciation: optionalText(500).describe('A reading guide for the term: IPA, pinyin, romaji or another usual one for the language.'),
+  part_of_speech: optionalText(120).describe('Part of speech, or for grammar what kind of construction it is.'),
+  forms: optionalText(1000).describe('Only the grammar forms that matter for this term (e.g. plural, past tense, conjugation). Leave empty for grammar patterns.'),
+  example: z.string().trim().max(2000)
+    .refine((text) => !exampleWithNote(text), 'The example must be the sentence alone. Remove the translation, reading or note after it, and put a translation in the card’s explanation.')
+    .optional()
+    .describe('One natural sentence in the language being learned that contains the term exactly as written on the card, so practice can blank it out. For a grammar pattern, a short sentence that uses the pattern. The sentence alone: no translation, reading or note in brackets, since practice shows it as it is; a translation belongs in explanation.'),
+  synonyms: relatedWords('Words with the same meaning'),
+  antonyms: relatedWords('Words with the opposite meaning; never invent one to fill the field'),
+  collocations: relatedWords('Words the term is commonly used with'),
 }).strict();
 const coverStyle = z.string().regex(/^v1:(lime|lavender|peach|sky|mint|rose):(book-open|layers|code|briefcase|star|zap|globe|EN|IT|ES|FR|DE|中文|日本語)$/).describe('Cover style in v1:palette:symbol format.');
 const card = z.object({
-  term: z.string().trim().min(1).max(300), definition: z.string().trim().min(1).max(4000),
-  explanation: optionalText(4000), language_data: languageData.optional(),
+  term: z.string().trim().min(1).max(300)
+    .describe('The concept, or in a language lesson the word, phrase or pattern in the language being learned.'),
+  definition: z.string().trim().min(1).max(4000)
+    .describe('What the term means or does, in one or two short sentences, in the learner’s language. No long paragraphs.'),
+  explanation: optionalText(4000).describe('Optional notes on use or context, beyond the definition.'),
+  language_data: languageData.optional()
+    .describe('Language lessons only, and every card in one needs it: without it the card is practised like a knowledge card, with no listening, spelling or fill-the-gap questions. Always fill kind, language_code, pronunciation and example, whether or not the person asked for them; the other fields where they apply. Must be left out in a knowledge lesson.'),
 }).strict();
 // Reject clear script mismatches; this cannot distinguish languages sharing a script.
 function answerScript(text: string): string | null {
@@ -140,7 +188,7 @@ const draftCardsInput = z.object({
   lesson_id: z.uuid().optional().describe('The existing lesson these cards belong in. Omit for a new lesson.'),
   name: z.string().trim().min(1).max(160).optional().describe('The new lesson’s name, when lesson_id is omitted.'),
   description: optionalText(2000).describe('New lesson only.'),
-  learning_mode: z.enum(['knowledge', 'language']).optional().describe('New lesson only; an existing lesson keeps its own. Use language for words and phrases of a language being learned.'),
+  learning_mode: z.enum(['knowledge', 'language']).optional().describe('New lesson only; an existing lesson keeps its own. ' + LESSON_KIND_RULE),
   cover_style: coverStyle.nullable().optional(),
   cards: cardsWithPractice,
 }).refine((v) => (v.lesson_id === undefined) !== (v.name === undefined), 'Give lesson_id for an existing lesson or name for a new one, and not both.');
@@ -309,7 +357,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'create_lesson',
       title: 'Create a lesson',
       description: languageRule + existingLessonRule + ' Create an empty lesson or cards without bundled questions only when requested. Prefer create_lesson_with_practice when creating cards so every card and its generated questions are saved together. Use language mode for language learning. Use the returned card IDs to generate and save relevant practice questions using add_practice_questions.',
-      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge'), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: z.array(card).max(100).default([]) }),
+      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: z.array(card).max(100).default([]) }),
       annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');
@@ -320,7 +368,7 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
       name: 'create_lesson_with_practice',
       title: 'Create a lesson with practice',
       description: languageRule + existingLessonRule + ' Use your own model to create a lesson and cards with grounded practice questions, then save them together atomically. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' The learner sees the correct option and three sampled distractors. Generate the content in the user’s requested language; never invent facts that the source does not support.',
-      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge'), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: cardsWithPractice }),
+      input: z.object({ name: z.string().trim().min(1).max(160), description: optionalText(2000), learning_mode: z.enum(['knowledge', 'language']).default('knowledge').describe(LESSON_KIND_RULE), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional(), cards: cardsWithPractice }),
       annotations: write, savedIn: 'card-drafts',
       run: async ({ name, description, learning_mode, deadline, cover_style, cards }) => {
         if (learning_mode !== 'language' && cards.some((item) => item.language_data != null)) throw new UserFacingToolError('Language details require a language lesson.');

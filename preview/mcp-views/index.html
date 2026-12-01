@@ -38,7 +38,7 @@
   #full .slot { flex: 1; }
   /* Fullscreen restyles the frame where it is: moving an iframe reloads it. */
   #frame-wrap.fullscreen { position: fixed; top: 52px; bottom: 77px; left: 0; right: 0; z-index: 11; border: 0; border-radius: 0; }
-  #frame-wrap.fullscreen iframe { height: 100% !important; max-width: 760px; margin: 0 auto; }
+  #frame-wrap.fullscreen iframe { height: 100% !important; }
   #full .composer { padding: 12px 16px 20px; border-top: 1px solid var(--line); }
   #full .composer div { height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: flex; align-items: center; padding: 0 16px; max-width: 760px; margin: 0 auto; }
 </style>
@@ -53,7 +53,8 @@
     </select>
   </label>
   <label>Theme <select id="theme"><option>light</option><option>dark</option></select></label>
-  <label>Width <select id="width"><option value="680">Desktop chat</option><option value="390">Phone</option></select></label>
+  <label>Width <select id="width"><option value="680">Desktop chat</option><option value="390">Phone</option><option value="900">Wide panel</option></select></label>
+  <label><input type="checkbox" id="opens-in-panel"> Host opens it in the panel</label>
   <label><input type="checkbox" id="offer-full" checked> Fullscreen offered</label>
   <label><input type="checkbox" id="fail"> Next save fails</label>
   <button id="reload" type="button">Draw again</button>
@@ -212,8 +213,8 @@
 
   async function draw() {
     reset($('case').value);
-    mode = 'inline';
-    $('full').classList.remove('on');
+    mode = $('opens-in-panel').checked ? 'fullscreen' : 'inline';
+    $('full').classList.toggle('on', mode === 'fullscreen');
     document.documentElement.dataset.theme = theme();
     $('chat').style.width = `${$('width').value}px`;
     $('asked').textContent = $('case').value === 'new' ? 'Make me a lesson on brewing coffee at home' : 'Add a few more methods to my coffee lesson';
@@ -227,6 +228,7 @@
     frame.title = 'MemQ';
     frame.srcdoc = html;
     $('frame-wrap').replaceChildren(frame);
+    $('frame-wrap').classList.toggle('fullscreen', mode === 'fullscreen');
   }
 
   $('close-full').addEventListener('click', () => {
@@ -237,7 +239,7 @@
     document.documentElement.dataset.theme = theme();
     post({ method: 'ui/notifications/host-context-changed', params: { theme: theme(), styles: { variables: theme() === 'dark' ? DARK : LIGHT } } });
   });
-  for (const id of ['case', 'width', 'offer-full', 'reload']) $(id).addEventListener(id === 'reload' ? 'click' : 'change', draw);
+  for (const id of ['case', 'width', 'offer-full', 'opens-in-panel', 'reload']) $(id).addEventListener(id === 'reload' ? 'click' : 'change', draw);
   void draw();
 })();
 </script>

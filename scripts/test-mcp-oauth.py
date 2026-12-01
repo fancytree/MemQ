@@ -36,7 +36,7 @@ client=obj('/auth/v1/oauth/clients/register','POST',{'client_name':'MemQ local M
 client_id=client['client_id']
 verifier=secrets.token_urlsafe(48)
 challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-params={'client_id':client_id,'redirect_uri':'http://127.0.0.1:18473/oauth/callback','response_type':'code','scope':'openid offline_access','code_challenge':challenge,'code_challenge_method':'S256','state':'test-state'}
+params={'client_id':client_id,'redirect_uri':'http://127.0.0.1:18473/oauth/callback','response_type':'code','scope':'openid','code_challenge':challenge,'code_challenge_method':'S256','state':'test-state'}
 status,headers,_=request('/auth/v1/oauth/authorize?'+urllib.parse.urlencode(params))
 assert status in (302,303),f'expected auth redirect got {status}'
 auth_id=urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['authorization_id'][0]

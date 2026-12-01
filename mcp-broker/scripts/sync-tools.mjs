@@ -8,7 +8,8 @@ const forWorker = (text) => text
   .replaceAll('npm:@modelcontextprotocol/server@^2.0.0', '@modelcontextprotocol/server')
   .replaceAll('npm:@supabase/supabase-js@^2', '@supabase/supabase-js')
   .replaceAll('npm:zod@^4.3.6', 'zod')
-  .replaceAll("'../_shared/memqTools.ts'", "'./memqTools.js'");
+  .replaceAll("'../_shared/memqTools.ts'", "'./memqTools.js'")
+  .replaceAll("'../_shared/memqViews.ts'", "'./memqViews.js'");
 
 const copies = [
   { source: 'supabase/functions/mcp/tools.ts', target: 'tools.ts', what: 'MCP tools', transform: (text, source) => banner(source) + forWorker(text) },

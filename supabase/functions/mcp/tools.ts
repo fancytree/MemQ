@@ -12,16 +12,25 @@
  * about this protocol, not about MemQ's tools.
  */
 
-import { McpServer } from 'npm:@modelcontextprotocol/server@^2.0.0';
+import { McpServer, ResourceTemplate } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { memqTools, Shown, type MemqViewName } from '../_shared/memqTools.ts';
+import { memqIcon } from '../_shared/memqViews.ts';
 
 /** The pages for the views, by name: one self-contained HTML document each. */
 export type MemqViews = Partial<Record<MemqViewName, string>>;
 
 /** What MCP Apps calls a page a host may draw in a conversation. */
 export const VIEW_MIME = 'text/html;profile=mcp-app';
-export const viewUri = (name: MemqViewName) => `ui://memq/${name}`;
+/** A short digest of a page (FNV-1a), for its address. */
+function digest(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, '0');
+}
+/** Where a page is found. Hosts may keep a page by its address, so the address
+ *  carries a digest of the page: a changed page is a new address, not a stale copy. */
+export const viewUri = (name: MemqViewName, html: string) => `ui://memq/${name}/${digest(html)}`;
 
 /** A result on the wire. What the model reads is always text. What a view draws
  *  from travels beside it as structured content, which a host that draws nothing
@@ -42,17 +51,28 @@ const result = (value: unknown) => value instanceof Shown
  * not something this server can enforce: a call arrives the same whoever started it.
  */
 export function createMemqServer(supabase: SupabaseClient, userId: string, views: MemqViews = {}) {
-  const server = new McpServer({ name: 'MemQ', version: '0.3.0' });
+  // The icon is how a host shows MemQ in its list of connections rather than a
+  // letter in a square. Embedded, because a host may not fetch one from a URL.
+  const server = new McpServer({
+    name: 'MemQ', title: 'MemQ', version: '0.3.0',
+    icons: [{ src: memqIcon, mimeType: 'image/png', sizes: ['128x128'] }],
+  });
   for (const name of Object.keys(views) as MemqViewName[]) {
     const html = views[name] as string;
-    server.registerResource(`memq-${name}`, viewUri(name), { mimeType: VIEW_MIME }, async (uri: URL) => ({
-      // The host draws the frame, so the page draws none of its own.
-      contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html, _meta: { ui: { prefersBorder: true } } }],
-    }));
+    // The host draws the frame, so the page draws none of its own.
+    const read = async (uri: URL) => ({ contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html, _meta: { ui: { prefersBorder: true } } }] });
+    // Listed under its current address only. But any version of the address is
+    // read as today's page, and so is the address from before addresses carried
+    // a version: a host still holding an older tool list gets the page as it is
+    // now, never "not found".
+    server.registerResource(`memq-${name}`, new ResourceTemplate(`ui://memq/${name}/{version}`, {
+      list: () => ({ resources: [{ uri: viewUri(name, html), name: `memq-${name}`, mimeType: VIEW_MIME }] }),
+    }), { mimeType: VIEW_MIME }, read);
+    server.registerResource(`memq-${name}-unversioned`, new ResourceTemplate(`ui://memq/${name}`, { list: undefined }), { mimeType: VIEW_MIME }, read);
   }
   for (const tool of memqTools(supabase, userId)) {
     const ui: Record<string, unknown> = {};
-    if (tool.view && views[tool.view]) ui.resourceUri = viewUri(tool.view);
+    if (tool.view && views[tool.view]) ui.resourceUri = viewUri(tool.view, views[tool.view] as string);
     if (tool.savedIn && views[tool.savedIn]) ui.visibility = ['app'];
     server.registerTool(tool.name, {
       title: tool.title,

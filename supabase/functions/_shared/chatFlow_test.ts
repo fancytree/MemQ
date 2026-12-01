@@ -14,6 +14,7 @@ import { CHAT_DRAWS, CHAT_MODES, CHAT_QUOTA, CHAT_TOOLS, componentsFor, forcedTo
 import { MAX_TOOL_ROUNDS, runTurn, TurnFailed, type ModelEvent, type ModelRequest } from './chatRun.ts';
 import type { ChatEvent } from './chatStream.ts';
 import { CARDS_SHOWN, chatToolset, toResponsesTools, type ToolsetDeps } from './chatToolset.ts';
+import { LESSON_KIND_RULE } from './memqTools.ts';
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 
@@ -44,6 +45,12 @@ function deps(over: Partial<ToolsetDeps> = {}): ToolsetDeps & { drafted: Array<R
 const tool = (mode: 'create' | 'practice', name: string, d = deps()) => chatToolset(mode, d).find((t) => t.name === name)!;
 
 // ── the tables ───────────────────────────────────────────────────────────────
+
+Deno.test('the lesson type is asked about when unclear, with the same rule as MCP', () => {
+  const said = (tool('create', 'draft_cards').parameters as { properties: { learning_mode: { description: string } } }).properties.learning_mode.description;
+  assert(said.includes(LESSON_KIND_RULE), said);
+  assert(/ask them one short question/.test(LESSON_KIND_RULE) && /holds both/.test(LESSON_KIND_RULE) && /decide without asking/.test(LESSON_KIND_RULE), LESSON_KIND_RULE);
+});
 
 Deno.test('each line has two tools, and only the one that is its own door', () => {
   assert(CHAT_TOOLS.create.join(',') === 'list_cards,draft_cards', CHAT_TOOLS.create.join(','));

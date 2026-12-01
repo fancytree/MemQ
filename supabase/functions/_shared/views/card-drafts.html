@@ -69,8 +69,13 @@ body {
 }
 p { margin: 0; }
 b { font-weight: var(--font-weight-semibold); }
-.view { padding: 16px; }
+/* The view measures itself, so the cards can lay out by the room it was given:
+   one to a row on a phone, two in a chat column, three in a wide panel. */
+.view { padding: 16px; container-type: inline-size; }
 .view.full { min-height: 100vh; display: flex; flex-direction: column; }
+.grid { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 520px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 800px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .head { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .cover {
   width: 44px; height: 44px; flex: none; border-radius: 12px;
@@ -78,7 +83,6 @@ b { font-weight: var(--font-weight-semibold); }
 }
 .title { font-size: var(--font-heading-sm-size); line-height: var(--font-heading-sm-line-height); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .lead { overflow-wrap: anywhere; }
-.row { padding: 8px 0; }
 .term { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .def {
   color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height);
@@ -97,14 +101,27 @@ b { font-weight: var(--font-weight-semibold); }
 .btn-secondary { background: var(--color-background-primary); color: var(--color-text-primary); border: 1px solid var(--color-border-primary); font-weight: inherit; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn-wide { width: 100%; flex: none; }
+/* Across a wide card a full-width bar is a slab: there the actions sit at the
+   right, sized to their words. A phone keeps them full width, under the thumb. */
+@container (min-width: 520px) {
+  .actions { justify-content: flex-end; }
+  .actions .btn, .actions .btn-wide { flex: none; width: auto; min-width: 180px; }
+}
 .btn:focus-visible, .link:focus-visible { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
 .link {
   min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer;
   color: var(--memq-action-ink); font: inherit; font-size: var(--font-text-sm-size); font-weight: var(--font-weight-semibold);
 }
 .bar { display: flex; justify-content: flex-end; }
-.pick { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; cursor: pointer; position: relative; }
+/* Each card is a tile: a ticked one sits on the host's tinted surface, an
+   unticked one is only outlined, so what will be saved reads at a glance. */
+.pick {
+  display: flex; gap: 10px; align-items: flex-start; padding: 12px; cursor: pointer; position: relative;
+  border-radius: 12px; background: var(--color-background-secondary); border: 1px solid transparent;
+}
+.pick.off { background: transparent; border-color: var(--color-border-secondary); }
 .pick input { position: absolute; opacity: 0; width: 22px; height: 22px; margin: 0; }
+.pick .text { min-width: 0; }
 .box {
   width: 22px; height: 22px; flex: none; border-radius: 6px; margin-top: 0;
   border: 1.5px solid var(--color-border-primary); display: flex; align-items: center; justify-content: center;
@@ -115,6 +132,8 @@ b { font-weight: var(--font-weight-semibold); }
 .pick input:focus-visible + .box { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
 .pick.off .term, .pick.off .def { color: var(--color-text-tertiary); }
 .field-label { display: block; font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); font-weight: var(--font-weight-semibold); margin-bottom: 6px; }
+.field-row { display: flex; gap: 12px; align-items: center; }
+.field-row .field { flex: 1; min-width: 0; }
 .field { position: relative; }
 .field input {
   width: 100%; min-height: 44px; padding: 0 14px; border-radius: 12px;
@@ -122,7 +141,7 @@ b { font-weight: var(--font-weight-semibold); }
   color: var(--color-text-primary); font: inherit; font-size: 16px;
 }
 .field input:focus { outline: none; border: 1.5px solid var(--memq-action-ink); }
-.hint { margin-top: 6px; }
+.hint { margin: 6px 0 12px 56px; min-height: var(--font-text-sm-line-height); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu {
   position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 2; max-height: 212px; overflow: auto;
   background: var(--color-background-primary); border: 1px solid var(--color-border-primary); border-radius: 12px; padding: 6px;
@@ -133,7 +152,7 @@ b { font-weight: var(--font-weight-semibold); }
 }
 .menu button:hover, .menu button.active { background: var(--color-background-secondary); }
 .swatch { width: 28px; height: 28px; flex: none; border-radius: 8px; }
-.list { flex: 1; margin-top: 4px; }
+.list { flex: 1; margin-top: 4px; align-content: start; }
 .footer { padding-top: 12px; }
 .full .footer { position: sticky; bottom: 0; background: var(--color-background-primary); padding-bottom: max(4px, var(--safe-bottom)); }
 .error { color: var(--color-text-danger); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); margin-bottom: 8px; }
@@ -166,6 +185,9 @@ b { font-weight: var(--font-weight-semibold); }
     return PALETTES[DEALT[hash % DEALT.length]];
   }
 
+  /** How many tiles the card in the chat shows: two full rows of three, three of
+   *  two, or six of one. More than that is a list, and lists open on their own. */
+  const IN_CHAT = 6;
   const STACK = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>';
   const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--memq-tick-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7.5"/></svg>';
 
@@ -220,6 +242,9 @@ b { font-weight: var(--font-weight-semibold); }
     saving: false,
     error: '',
     saved: null,           // { count, lessonId, name }
+    placed: false,         // whether the first draw has asked to be in the chat
+    wantedFull: false,     // whether the person asked for the full list
+    personChose: false,    // whether the person has touched the lesson box
   };
   const draftCards = () => (state.draft ? state.draft.cards : []);
   const tickedCards = () => draftCards().filter((card) => state.ticked.has(card.id));
@@ -265,6 +290,13 @@ b { font-weight: var(--font-weight-semibold); }
     state.ticked = new Set(data.cards.filter((card) => !card.already_in_lesson).map((card) => card.id));
     state.phase = 'ready';
     render();
+    // Claude can open a view in its side panel on its own. A draft belongs in the
+    // conversation, under what was asked for, so the first draw asks to come back.
+    // Only the first: after that, where the view is was someone's choice.
+    if (!state.placed) {
+      state.placed = true;
+      if (state.mode === 'fullscreen' && !state.wantedFull) void requestMode('inline').then(render);
+    }
     // The draft was checked against the lesson when it was made. Check again now:
     // the page can be drawn again later, after some of these were saved.
     void recheck();
@@ -313,13 +345,14 @@ b { font-weight: var(--font-weight-semibold); }
       if (state.target.kind === 'new') {
         const lessons = await loadLessons();
         const match = lessons.find((lesson) => same(lesson.name) === same(state.target.name));
-        if (match && state.target.kind === 'new') { chooseLesson(match); return; }
+        if (match && state.target.kind === 'new') { chooseLesson(match, false); return; }
       }
       await markRepeats();
     } catch { /* What the draft said stands. */ }
   }
 
-  function chooseLesson(lesson) {
+  function chooseLesson(lesson, byPerson = true) {
+    if (byPerson) state.personChose = true;
     state.target = { kind: 'existing', lesson_id: lesson.id, lesson_name: lesson.name, learning_mode: lesson.learning_mode, cover_style: lesson.cover_style };
     state.field.open = false;
     const box = document.getElementById('lesson');
@@ -405,16 +438,22 @@ b { font-weight: var(--font-weight-semibold); }
     const layout = state.saved ? 'saved'
       : state.phase !== 'ready' ? state.phase
       : (state.mode === 'fullscreen' || state.expanded) ? 'full' : 'inline';
-    if (layout === 'full' && built === 'full') { updateFull(); return; }
-    built = layout;
+    // Drawn again after they were saved, every card is now a repeat: say where
+    // they are rather than offer a list that saves nothing. Only before the
+    // person has touched the lesson box, so choosing a lesson never closes it.
+    const already = layout === 'inline' && !state.personChose && state.target.kind === 'existing'
+      && draftCards().every((card) => state.repeats.has(card.id));
+    const key = already ? 'already' : layout;
+    if ((key === 'inline' || key === 'full') && built === key) { update(); return; }
+    built = key;
     app.replaceChildren(
-      layout === 'saved' ? drawSaved()
-      : layout === 'full' ? drawFull()
-      : layout === 'inline' ? drawInline()
-      : layout === 'loading' ? drawLoading()
-      : drawGone(layout),
+      key === 'saved' ? drawSaved()
+      : key === 'already' ? drawAlready()
+      : key === 'inline' || key === 'full' ? drawPicker(key === 'full')
+      : key === 'loading' ? drawLoading()
+      : drawGone(key),
     );
-    if (layout === 'full') updateFull();
+    if (key === 'inline' || key === 'full') update();
     reportSize();
   }
 
@@ -428,6 +467,12 @@ b { font-weight: var(--font-weight-semibold); }
     return h('section', { class: 'view' }, h('p', { class: 'note' }, layout === 'cancelled' ? 'Cancelled.' : 'Ask again to see these cards.'));
   }
 
+  function drawAlready() {
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' }, cover(targetCover()),
+        h('p', { class: 'lead' }, 'These cards are in ', h('b', null, state.target.lesson_name), '.')));
+  }
+
   function saveButton(extra) {
     const n = state.ticked.size;
     return h('button', {
@@ -436,68 +481,86 @@ b { font-weight: var(--font-weight-semibold); }
     }, state.saving ? 'Saving…' : n ? `Save ${plural(n, 'card', 'cards')}` : 'Nothing ticked');
   }
 
-  function drawInline() {
-    // Drawn again after they were saved, every card is now a repeat: say where
-    // they are rather than offer an empty list and a button that saves nothing.
-    if (state.target.kind === 'existing' && draftCards().every((card) => state.repeats.has(card.id))) {
-      return h('section', { class: 'view' },
-        h('div', { class: 'head', style: 'margin-bottom:0' }, cover(targetCover()),
-          h('p', { class: 'lead' }, 'These cards are in ', h('b', null, state.target.lesson_name), '.')),
-        h('div', { class: 'actions' },
-          h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openLesson(state.target.lesson_id) }, 'Open the lesson')));
-    }
-    const shown = tickedCards().slice(0, 3);
-    const head = state.target.kind === 'existing'
-      ? h('p', { class: 'lead' }, 'Adding to ', h('b', null, state.target.lesson_name))
-      : h('p', { class: 'title' }, state.target.name);
-    return h('section', { class: 'view' },
-      h('div', { class: 'head' }, cover(targetCover()), head),
-      shown.map((card) => h('div', { class: 'row' }, h('p', { class: 'term' }, card.term), h('p', { class: 'def' }, card.definition))),
-      state.error && h('p', { class: 'error', role: 'alert' }, state.error),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn btn-secondary', type: 'button', onclick: reviewAll }, 'Review all'),
-        saveButton()));
-  }
-
-  async function reviewAll() {
-    if (fullscreenOffered()) {
-      const mode = await requestMode('fullscreen');
-      if (mode === 'fullscreen') { render(); return; }
-    }
-    state.expanded = true;
-    render();
-  }
-
-  function drawFull() {
+  /**
+   * The cards to choose from, under the lesson they go to. The same in the chat
+   * and in the full list: the lesson box is the app's, where typing finds one of
+   * your lessons and anything else names a new one, because where the cards go is
+   * the one thing the AI chose that the person may want otherwise. The full list
+   * adds select all, and shows every card where the chat shows the first few.
+   */
+  function drawPicker(full) {
     const box = h('input', {
       id: 'lesson', type: 'text', autocomplete: 'off', maxlength: 160, value: targetName(),
       placeholder: 'Find one, or name a new one', role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': 'menu',
       oninput: (event) => {
         const text = event.target.value;
         if (state.target.kind === 'new' || text !== state.target.lesson_name) nameNewLesson(text);
+        state.personChose = true;
         state.field.open = true;
         state.field.active = 0;
         state.error = '';
-        updateFull();
-        void loadLessons().then(updateFull).catch(() => {});
+        update();
+        void loadLessons().then(update).catch(() => {});
       },
-      onfocus: () => { state.field.open = true; updateFull(); void loadLessons().then(updateFull).catch(() => {}); },
-      onblur: () => { state.field.open = false; updateFull(); },
+      onfocus: () => { state.field.open = true; update(); void loadLessons().then(update).catch(() => {}); },
+      onblur: () => { state.field.open = false; update(); },
       onkeydown: (event) => {
         const matches = lessonMatches();
-        if (event.key === 'ArrowDown' && matches.length) { state.field.open = true; state.field.active = (state.field.active + 1) % matches.length; event.preventDefault(); updateFull(); }
-        else if (event.key === 'ArrowUp' && matches.length) { state.field.active = (state.field.active - 1 + matches.length) % matches.length; event.preventDefault(); updateFull(); }
+        if (event.key === 'ArrowDown' && matches.length) { state.field.open = true; state.field.active = (state.field.active + 1) % matches.length; event.preventDefault(); update(); }
+        else if (event.key === 'ArrowUp' && matches.length) { state.field.active = (state.field.active - 1 + matches.length) % matches.length; event.preventDefault(); update(); }
         else if (event.key === 'Enter' && state.field.open && matches[state.field.active]) { event.preventDefault(); chooseLesson(matches[state.field.active]); }
-        else if (event.key === 'Escape') { state.field.open = false; updateFull(); }
+        else if (event.key === 'Escape') { state.field.open = false; update(); }
       },
     });
-    return h('section', { class: 'view full' },
-      h('label', { class: 'field-label', for: 'lesson' }, 'Lesson'),
-      h('div', { class: 'field' }, box, h('div', { id: 'menu', class: 'menu', role: 'listbox', hidden: true })),
+    return h('section', { class: full ? 'view full' : 'view' },
+      h('label', { class: 'sr', for: 'lesson' }, 'Lesson'),
+      h('div', { class: 'field-row' },
+        h('div', { id: 'cover', class: 'cover', svg: STACK }),
+        h('div', { class: 'field' }, box, h('div', { id: 'menu', class: 'menu', role: 'listbox', hidden: true }))),
       h('p', { id: 'hint', class: 'note hint' }),
-      h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll })),
-      h('div', { id: 'list', class: 'list' }),
-      h('div', { class: 'footer' }, h('p', { id: 'error', class: 'error', role: 'alert', hidden: true }), h('div', { id: 'footer-action' })));
+      full && h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll })),
+      h('div', { id: 'list', class: full ? 'list grid' : 'grid' }),
+      h('div', { class: 'footer' }, h('p', { id: 'error', class: 'error', role: 'alert', hidden: true }), h('div', { id: 'footer-action', class: 'actions' })));
+  }
+
+  /** One card, to tick or untick. Drawn the same in the chat and in the full list. */
+  function tile(card) {
+    const on = state.ticked.has(card.id);
+    const label = h('label', { class: on ? 'pick' : 'pick off' },
+      h('input', {
+        type: 'checkbox', checked: on,
+        onchange: (event) => {
+          if (event.target.checked) { state.ticked.add(card.id); state.unticked.delete(card.id); }
+          else { state.ticked.delete(card.id); state.unticked.add(card.id); }
+          // In place: redrawing would take the focus off the box just pressed.
+          label.className = event.target.checked ? 'pick' : 'pick off';
+          refreshCounts();
+        },
+      }),
+      h('span', { class: 'box', svg: TICK }),
+      h('span', { class: 'text' },
+        h('span', { class: 'term', style: 'display:block' }, card.term),
+        h('span', { class: 'def', style: 'display:-webkit-box' }, card.definition),
+        state.repeats.has(card.id) && h('span', { class: 'note', style: 'display:block' }, 'Already in this lesson')));
+    return label;
+  }
+
+  /** What changes as boxes are ticked: the save button's count, and select all. */
+  function refreshCounts() {
+    const save = document.getElementById('save');
+    if (save) save.replaceWith(saveButton(save.classList.contains('btn-wide') ? 'btn-wide' : ''));
+    const all = document.getElementById('all');
+    if (all) all.textContent = draftCards().every((card) => state.ticked.has(card.id)) ? 'Clear all' : 'Select all';
+  }
+
+  async function openFull() {
+    state.wantedFull = true;
+    if (fullscreenOffered()) {
+      const mode = await requestMode('fullscreen');
+      if (mode === 'fullscreen') { render(); return; }
+    }
+    state.expanded = true;
+    render();
   }
 
   function lessonMatches() {
@@ -516,10 +579,11 @@ b { font-weight: var(--font-weight-semibold); }
     render();
   }
 
-  /** The parts of the full list that change as they tick and type. The lesson box
+  /** The parts of the picker that change as they tick and type. The lesson box
    *  itself is left alone, so typing in it is never interrupted. */
-  function updateFull() {
-    if (built !== 'full') return;
+  function update() {
+    if (built !== 'inline' && built !== 'full') return;
+    const full = built === 'full';
     const menu = document.getElementById('menu');
     const matches = lessonMatches();
     const open = state.field.open && matches.length > 0;
@@ -532,52 +596,37 @@ b { font-weight: var(--font-weight-semibold); }
       onclick: () => chooseLesson(lesson),
     }, h('span', { class: 'swatch', style: `background:${coverColor(lesson.id, lesson.cover_style)}`, 'aria-hidden': 'true' }), lesson.name)) : []));
 
+    document.getElementById('cover').style.background = targetCover();
     const hint = document.getElementById('hint');
-    hint.textContent = open ? ''
-      : state.target.kind === 'existing' ? 'Adding to a lesson you already have.'
-      : state.lessons && state.lessons.length ? 'A new lesson, unless you pick one of yours.' : '';
-    hint.hidden = !hint.textContent;
+    // Always one line, and left in place while the menu covers it: emptying it
+    // would move every card below up and down as the menu opens and closes.
+    hint.textContent = state.target.kind === 'existing' ? 'Adding to a lesson you already have.'
+      : state.lessons && state.lessons.length ? 'A new lesson, unless you pick one of yours.' : 'A new lesson.';
 
-    document.getElementById('all').textContent = draftCards().every((card) => state.ticked.has(card.id)) ? 'Clear all' : 'Select all';
-
-    document.getElementById('list').replaceChildren(...draftCards().map((card) => {
-      const on = state.ticked.has(card.id);
-      return h('label', { class: on ? 'pick' : 'pick off' },
-        h('input', {
-          type: 'checkbox', checked: on,
-          onchange: (event) => {
-            if (event.target.checked) { state.ticked.add(card.id); state.unticked.delete(card.id); }
-            else { state.ticked.delete(card.id); state.unticked.add(card.id); }
-            render();
-          },
-        }),
-        h('span', { class: 'box', svg: TICK }),
-        h('span', null,
-          h('span', { class: 'term', style: 'display:block' }, card.term),
-          h('span', { class: 'def', style: 'display:-webkit-box' }, card.definition),
-          state.repeats.has(card.id) && h('span', { class: 'note', style: 'display:block' }, 'Already in this lesson')));
-    }));
+    const cards = draftCards();
+    const all = document.getElementById('all');
+    if (all) all.textContent = cards.every((card) => state.ticked.has(card.id)) ? 'Clear all' : 'Select all';
+    document.getElementById('list').replaceChildren(...(full ? cards : cards.slice(0, IN_CHAT)).map(tile));
 
     const error = document.getElementById('error');
     error.textContent = state.error;
     error.hidden = !state.error;
-    document.getElementById('footer-action').replaceChildren(saveButton('btn-wide'));
+    const more = !full && cards.length > IN_CHAT;
+    document.getElementById('footer-action').replaceChildren(
+      ...(more ? [h('button', { class: 'btn btn-secondary', type: 'button', onclick: openFull }, `See all ${cards.length}`)] : []),
+      saveButton(more ? '' : 'btn-wide'));
     reportSize();
   }
 
   function drawSaved() {
     const saved = state.saved;
+    // Where they went is the whole message. Nothing to open from here: the lesson
+    // is in the app, which may not be on the device this conversation is on.
     return h('section', { class: 'view' },
       h('div', { class: 'head', style: 'margin-bottom:0' }, cover(saved.cover),
-        h('p', { class: 'lead' }, `${plural(saved.count, 'card', 'cards')} saved in `, h('b', null, saved.name), '.')),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openLesson(saved.lessonId) }, 'Open the lesson')));
+        h('p', { class: 'lead' }, `${plural(saved.count, 'card', 'cards')} saved in `, h('b', null, saved.name), '.')));
   }
 
-  /** The app's own link to a lesson. Where the app is not installed nothing opens. */
-  function openLesson(lessonId) {
-    request('ui/open-link', { url: `memq://lessons/${lessonId}` }).catch(() => {});
-  }
 
   // ---- Size: the host sets the frame's height from what the page reports ---------
   let lastWidth = 0;

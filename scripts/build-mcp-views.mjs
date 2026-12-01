@@ -2,6 +2,10 @@
 // files in supabase/functions/_shared/views/. Neither server can read a file at
 // run time in every place it is deployed, so this turns them into one module of
 // strings that both import. `--check` fails if the module is out of date.
+//
+// icon.png beside them is the app icon (assets/images/icon.png) at 128 px in 256
+// colours, about 3 KB. Claude shows a connector's own icon only if it is embedded,
+// PNG or JPEG, 64 to 128 px and under 10 KB, so it travels as a data URI.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const source = new URL('../supabase/functions/_shared/views/', import.meta.url);
@@ -16,6 +20,9 @@ const output = [
   'export const memqViews = {',
   ...entries,
   '} as const;',
+  '',
+  '/** MemQ\'s icon, for the server to introduce itself with. */',
+  `export const memqIcon = ${JSON.stringify(`data:image/png;base64,${readFileSync(new URL('icon.png', source)).toString('base64')}`)};`,
   '',
 ].join('\n');
 

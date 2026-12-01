@@ -31,10 +31,17 @@ async function load() {
   $('scope').textContent = data.scope || 'account access';
   $('consent').hidden = false;
 }
+function showPassword(shown) {
+  $('password').type = shown ? 'text' : 'password';
+  $('reveal').setAttribute('aria-pressed', String(shown));
+  $('reveal').setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+}
+$('reveal').addEventListener('click', () => showPassword($('password').type === 'password'));
 $('login').addEventListener('submit', async (event) => {
   event.preventDefault(); setBusy(true); $('status').hidden = true;
   const { error } = await supabase.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
   $('password').value = '';
+  showPassword(false);
   if (error) showError('Could not sign in. Check your email and password and try again.');
   else await load();
   setBusy(false);

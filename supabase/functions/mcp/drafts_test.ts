@@ -197,8 +197,8 @@ Deno.test('with views, drafts carry their page and whatever writes is left to th
   const views: MemqViews = { 'card-drafts': '<!doctype html><title>drafts</title>', 'card-edit': '<!doctype html>', 'question-update': '<!doctype html>', 'delete-confirm': '<!doctype html>' };
   const tools = (await send(fake.client, 'tools/list', {}, views)).result?.tools as Listed[];
   const by = new Map(tools.map((tool) => [tool.name, tool]));
-  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the draft does not name its page');
-  assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm'), 'the confirmation does not name its page');
+  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', views['card-drafts'] as string), 'the draft does not name its page');
+  assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm', views['delete-confirm'] as string), 'the confirmation does not name its page');
   // Every writer is left to a view, except the one that has no view of its own yet.
   for (const tool of tools) {
     const writes = tool.annotations?.readOnlyHint !== true;
@@ -207,16 +207,33 @@ Deno.test('with views, drafts carry their page and whatever writes is left to th
   }
   const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string; mimeType: string }>;
   assert(listed.length === 4 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));
-  const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts') }, views)).result?.contents as Array<{ text: string; mimeType: string; _meta?: { ui?: { prefersBorder?: boolean } } }>;
+  const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts', views['card-drafts'] as string) }, views)).result?.contents as Array<{ text: string; mimeType: string; _meta?: { ui?: { prefersBorder?: boolean } } }>;
   assert(page[0].mimeType === VIEW_MIME && page[0].text.includes('<title>drafts</title>'), JSON.stringify(page));
   assert(page[0]._meta?.ui?.prefersBorder === true, 'the page asks the host for no frame');
+});
+
+Deno.test('an older address of a page is read as the page as it is now', async () => {
+  const fake = backend();
+  const views: MemqViews = { 'card-drafts': '<!doctype html><title>today</title>' };
+  for (const uri of ['ui://memq/card-drafts/00000000', 'ui://memq/card-drafts', viewUri('card-drafts', views['card-drafts'] as string)]) {
+    const page = (await send(fake.client, 'resources/read', { uri }, views)).result?.contents as Array<{ uri: string; text: string }> | undefined;
+    assert(page?.[0]?.text.includes('<title>today</title>') && page[0].uri === uri, `${uri} was not read as today's page`);
+  }
+  const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string }>;
+  assert(listed.length === 1 && listed[0].uri === viewUri('card-drafts', views['card-drafts'] as string), `listed ${JSON.stringify(listed)}`);
+});
+
+Deno.test('a changed page gets a new address, so a host cannot keep showing the old one', () => {
+  const one = viewUri('card-drafts', '<!doctype html><p>one</p>');
+  assert(one === viewUri('card-drafts', '<!doctype html><p>one</p>') && /^ui:\/\/memq\/card-drafts\/[0-9a-f]{8}$/.test(one), one);
+  assert(one !== viewUri('card-drafts', '<!doctype html><p>two</p>'), 'two pages share an address');
 });
 
 Deno.test('one view at a time: only the tools that save from a supplied view leave the model', async () => {
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {}, { 'card-drafts': '<!doctype html>' })).result?.tools as Listed[];
   const by = new Map(tools.map((tool) => [tool.name, tool]));
-  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the supplied page was not tied to its tool');
+  assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', '<!doctype html>'), 'the supplied page was not tied to its tool');
   assert(!by.get('confirm_delete')?._meta?.ui?.resourceUri, 'a tool was tied to a page nobody supplied');
   for (const name of ['create_lesson_with_practice', 'add_cards_with_practice', 'create_lesson', 'add_cards']) {
     assert(by.get(name)?._meta?.ui?.visibility?.join() === 'app', `${name} is still offered to the model beside the drafts view`);
@@ -224,6 +241,21 @@ Deno.test('one view at a time: only the tools that save from a supplied view lea
   for (const name of ['delete_lesson', 'update_card_with_practice', 'replace_card_questions', 'update_lesson']) {
     assert(!by.get(name)?._meta?.ui?.visibility, `${name} was taken from the model before its view exists`);
   }
+});
+
+Deno.test('the server introduces itself with its own icon, small enough for a host to show', async () => {
+  const fake = backend();
+  const reply = await send(fake.client, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  const info = reply.result?.serverInfo as { name: string; icons?: Array<{ src: string; mimeType: string; sizes?: string[] }> };
+  const icon = info.icons?.[0];
+  assert(info.name === 'MemQ' && icon, `no icon in ${JSON.stringify(info).slice(0, 200)}`);
+  assert(icon.mimeType === 'image/png' && icon.src.startsWith('data:image/png;base64,'), 'the icon is not an embedded PNG');
+  const bytes = atob(icon.src.slice('data:image/png;base64,'.length));
+  // Claude shows only an embedded PNG or JPEG of 64 to 128 px and under 10 KB.
+  assert(bytes.length < 10_000, `the icon is ${bytes.length} bytes`);
+  const width = (bytes.charCodeAt(16) << 24 | bytes.charCodeAt(17) << 16 | bytes.charCodeAt(18) << 8 | bytes.charCodeAt(19)) >>> 0;
+  const height = (bytes.charCodeAt(20) << 24 | bytes.charCodeAt(21) << 16 | bytes.charCodeAt(22) << 8 | bytes.charCodeAt(23)) >>> 0;
+  assert(width === 128 && height === 128 && icon.sizes?.join() === '128x128', `the icon is ${width}x${height}`);
 });
 
 Deno.test('the drafts page served is the one in views/, and ready for a host', async () => {
@@ -237,5 +269,5 @@ Deno.test('the drafts page served is the one in views/, and ready for a host', a
   assert(!/insertAdjacentHTML|outerHTML|document\.write/.test(source), 'the page writes markup another way');
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {}, memqViews)).result?.tools as Listed[];
-  assert(tools.find((tool) => tool.name === 'draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts'), 'the built views were not offered');
+  assert(tools.find((tool) => tool.name === 'draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', memqViews['card-drafts']), 'the built views were not offered');
 });

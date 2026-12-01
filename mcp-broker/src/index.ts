@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createMemqServer } from './tools.js';
 import { memqViews } from './memqViews.js';
+import { siteIconResponse } from './siteIcon.js';
 import { consentPage } from './consent.js';
 import { localCimdAllowed, localCoordinatorTestAllowed, validSessionEncryptionKey, validateBrokerRuntime } from './runtime.js';
 import { handleConnections } from './connections.js';
@@ -79,7 +80,7 @@ const authHandler = {
         const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
         const upstream = await oauth.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers });
         const target = new URL('/auth/v1/oauth/authorize', env.SUPABASE_URL);
-        target.search = new URLSearchParams({ client_id: env.SUPABASE_OAUTH_CLIENT_ID, redirect_uri: callbackUri(env), response_type: 'code', scope: 'openid offline_access', code_challenge: challenge, code_challenge_method: 'S256', state: upstream.state }).toString();
+        target.search = new URLSearchParams({ client_id: env.SUPABASE_OAUTH_CLIENT_ID, redirect_uri: callbackUri(env), response_type: 'code', scope: 'openid', code_challenge: challenge, code_challenge_method: 'S256', state: upstream.state }).toString();
         upstream.headers.set('Location', target.toString());
         return new Response(null, { status: 302, headers: upstream.headers });
       }
@@ -123,6 +124,8 @@ const authHandler = {
         upstream.headers.set('Location', completed.redirectTo);
         return new Response(null, { status: 302, headers: upstream.headers });
       }
+      const icon = siteIconResponse(req.method, path);
+      if (icon) return icon;
       return new Response('Not found', { status: 404 });
     } catch (error) {
       if (error instanceof AuthorizationError && error.redirectTo) return Response.redirect(error.redirectTo, 302);

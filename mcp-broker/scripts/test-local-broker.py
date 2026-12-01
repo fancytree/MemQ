@@ -58,7 +58,7 @@ if os.environ.get('MEMQ_TEST_OAUTH_RLS') == '1':
  rls_client=register(supabase+'/auth/v1','Local RLS test',callback)
  verifier=secrets.token_urlsafe(48)
  challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
- params={'client_id':rls_client['client_id'],'redirect_uri':callback,'response_type':'code','scope':'openid offline_access','code_challenge':challenge,'code_challenge_method':'S256','state':'rls-test'}
+ params={'client_id':rls_client['client_id'],'redirect_uri':callback,'response_type':'code','scope':'openid','code_challenge':challenge,'code_challenge_method':'S256','state':'rls-test'}
  _,headers,_=request(supabase+'/auth/v1/oauth/authorize?'+urllib.parse.urlencode(params))
  auth_id=urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['authorization_id'][0]
  details=obj(supabase+'/auth/v1/oauth/authorizations/'+auth_id,bearer=direct)

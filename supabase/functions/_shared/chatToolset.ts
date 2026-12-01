@@ -36,6 +36,7 @@ import { parseComponentProps, type ChatComponentName } from './chatComponents.ts
 import { CHAT_TOOLS, type ChatMode } from './chatModes.ts';
 import { TOPIC_MAX, type DraftCard, type DraftLessonArgs, type DraftResult } from './draftLesson.ts';
 import { resolveLesson, type KnownLesson, type Shelf } from './chatLessons.ts';
+import { LESSON_KIND_RULE } from './memqTools.ts';
 
 export type ToolResult =
   | { kind: 'data'; value: unknown }
@@ -89,7 +90,7 @@ const draftCardsInput = z.object({
   topic: z.string().trim().min(1).max(TOPIC_MAX)
     .describe('What the cards are about. For cards from something already said in this conversation or from an attached file, write the material itself here — the facts, words or phrases — not a pointer like "the above".'),
   learning_mode: z.enum(['knowledge', 'language']).optional()
-    .describe('language for words and phrases of a language being learned; knowledge for everything else.'),
+    .describe(LESSON_KIND_RULE + ' Leave it out when the cards go in an existing lesson: that lesson keeps its own.'),
   card_count: z.number().int().min(1).max(50).optional()
     .describe('Only when they asked for a number.'),
   lesson: lessonArg.optional()

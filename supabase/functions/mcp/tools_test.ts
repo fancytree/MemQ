@@ -183,6 +183,60 @@ Deno.test('publishes flat question objects in the MCP tool catalogue', async () 
   }
 });
 
+Deno.test('tells the AI how to fill every card field, as the app tells its own generator', async () => {
+  const fake = backend();
+  const handler = createMcpHandler(() => createMemqServer(fake.client, 'user-a'));
+  const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }) }));
+  const raw = await response.text();
+  const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
+  type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[] };
+  // A field that may be null is published as a choice between it and null.
+  const open = (schema: Schema): Schema => schema.anyOf?.find((each) => each.properties) ?? schema;
+  for (const name of ['draft_cards', 'create_lesson_with_practice', 'add_cards_with_practice']) {
+    const tool = data.result.tools.find((entry: { name: string }) => entry.name === name);
+    // Only where a new lesson is made: adding to a lesson keeps that lesson's type.
+    if (name !== 'add_cards_with_practice') assert(/ask them one short question/.test(tool.inputSchema.properties.learning_mode?.description), `${name}: learning_mode does not say to ask when unclear`);
+    const card = open(tool.inputSchema.properties.cards.items as Schema);
+    for (const field of ['term', 'definition', 'explanation', 'language_data']) {
+      assert(card.properties?.[field]?.description, `${name}: card.${field} has no guidance`);
+    }
+    assert(/every card/i.test(card.properties!.language_data.description!), `${name}: language_data does not say every language card needs it`);
+    assert(/Always fill kind, language_code, pronunciation and example/.test(card.properties!.language_data.description!), `${name}: language_data does not say which fields to fill unasked`);
+    const language = open(card.properties!.language_data);
+    for (const field of ['kind', 'language_code', 'pronunciation', 'part_of_speech', 'forms', 'example', 'synonyms', 'antonyms', 'collocations']) {
+      assert(language.properties?.[field]?.description, `${name}: language_data.${field} has no guidance`);
+    }
+    assert(/BCP-47/.test(language.properties!.language_code.description!), `${name}: language_code does not ask for a BCP-47 code`);
+    assert(/ja-JP, not ja/.test(language.properties!.language_code.description!), `${name}: language_code does not ask for a region`);
+    assert(/exactly as written/.test(language.properties!.example.description!), `${name}: example does not ask for the term as written`);
+    assert(/no translation/.test(language.properties!.example.description!), `${name}: example does not keep translations out`);
+  }
+});
+
+Deno.test('gives a bare language code its usual region', async () => {
+  const cases: Array<[string, string]> = [['es', 'es-ES'], ['ja', 'ja-JP'], ['JA', 'ja-JP'], ['ja_jp', 'ja-JP'], ['pt-PT', 'pt-PT'], ['zh-Hans-CN', 'zh-Hans-CN'], ['yue', 'yue'], ['en-gb', 'en-GB']];
+  for (const [sent, kept] of cases) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'hola', definition: 'hello', language_data: { language_code: sent } }] });
+    assert(response.includes('cards_created'), response);
+    const cards = fake.rpcCalls.at(-1)!.p_cards as Array<{ language_data: { language_code: string } }>;
+    assert(cards[0].language_data.language_code === kept, `${sent} was saved as ${cards[0].language_data.language_code}, not ${kept}`);
+  }
+});
+
+Deno.test('turns away an example with a translation after it', async () => {
+  for (const example of ['Me gusta el queso. — I like cheese.', 'Me gusta el queso. - I like cheese.', '先生、おはようございます。(Good morning, teacher.)', 'Quiero un huevo. (I want an egg.)', '皆さん、こんばんは。（Good evening.）']) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
+    assert(!response.includes('cards_created') && /sentence alone/.test(response) && fake.rpcCalls.length === 0, `${example}: ${response}`);
+  }
+  for (const example of ['Me gusta el queso.', '—Hola —dijo María.', 'Como pan (integral) cada mañana.', 'Mi madre - que es profesora - come queso.', '¿Quieres un huevo?']) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
+    assert(response.includes('cards_created'), `${example}: ${response}`);
+  }
+});
+
 Deno.test('lists all lessons across stable pages', async () => {
   const fake = backend('user-a', 3);
   const first = await call(fake.client, 'list_lessons', { limit: 2 });
