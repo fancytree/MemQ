@@ -1,5 +1,7 @@
 import { Button } from '@/components/ui/Button';
-import { colors, fonts, radius, space, type } from '@/theme';
+import { CloseButton } from '@/components/ui/RoundButtons';
+import { StatusBar } from 'expo-status-bar';
+import { colors, space, type } from '@/theme';
 import { useState } from 'react';
 import { Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -120,7 +122,8 @@ export function CoverCropper({ source, onCancel, onDone }: {
     <GestureHandlerRootView style={styles.flex}>
       <SafeAreaProvider>
       <SafeAreaView style={styles.screen}>
-        <Text accessibilityRole="header" style={styles.title}>Move and scale</Text>
+        <StatusBar style="light" />
+        <View style={styles.bar}><Text accessibilityRole="header" style={styles.title}>Lesson cover</Text></View>
         <GestureDetector gesture={gestures}>
           <View style={styles.stage} accessibilityLabel="Cover photo. Pinch to zoom, drag to move.">
             <View style={{ width: frame, height: frame }}>
@@ -138,8 +141,8 @@ export function CoverCropper({ source, onCancel, onDone }: {
         </GestureDetector>
         {failed && <Text accessibilityRole="alert" style={styles.error}>That photo could not be cropped. Try another.</Text>}
         <View style={styles.actions}>
-          <Button size="md" variant="secondary" label="Cancel" onPress={cancel} disabled={working} />
-          <Button size="md" label="Use photo" onPress={() => void use()} loading={working} />
+          <CloseButton onPress={() => { if (!working) cancel(); }} label="Cancel" />
+          <View style={styles.flex}><Button size="lg" label="Use photo" onPress={() => void use()} loading={working} /></View>
         </View>
       </SafeAreaView>
       </SafeAreaProvider>
@@ -149,11 +152,16 @@ export function CoverCropper({ source, onCancel, onDone }: {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  screen: { flex: 1, backgroundColor: colors.bg, paddingBottom: space[4] },
-  title: { ...type.body, fontFamily: fonts.semibold, color: colors.text, textAlign: 'center', paddingVertical: space[4] },
+  // Dark all round, so the only bright thing is the square being chosen.
+  screen: { flex: 1, backgroundColor: colors.darkroom, paddingBottom: space[4] },
+  // The bar every page's title sits in (lesson settings' navigation and navTitle).
+  bar: { paddingTop: space[3], minHeight: 64, alignItems: 'center', justifyContent: 'center' },
+  title: { ...type.page, color: colors.onAction },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  shade: { position: 'absolute', backgroundColor: colors.veil },
-  edge: { position: 'absolute', left: 0, top: 0, borderWidth: 2, borderColor: colors.action, borderRadius: radius.md },
-  error: { ...type.body, color: colors.red, textAlign: 'center', marginBottom: space[3] },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: space[3], paddingHorizontal: space[6] },
+  shade: { position: 'absolute', backgroundColor: colors.darkroomShade },
+  // Square, like the shade around it: a rounded edge on a square cut would show
+  // the photo's corners outside the frame.
+  edge: { position: 'absolute', left: 0, top: 0, borderWidth: 3, borderColor: colors.onAction },
+  error: { ...type.body, color: colors.redL, textAlign: 'center', marginBottom: space[3] },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: space[4], paddingHorizontal: space[6], paddingTop: space[4] },
 });

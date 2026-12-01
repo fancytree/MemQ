@@ -112,6 +112,10 @@ const surface = {
   scrim: 'rgba(36, 36, 36, 0.31)',
   /** White laid over the lime, for a chip that sits on the gradient. */
   veil: 'rgba(255,255,255,0.6)',
+  /** Behind a photo being cropped: nothing on screen competes with the picture. */
+  darkroom: '#000000',
+  /** Over the part of a photo the crop will cut away. */
+  darkroomShade: 'rgba(0,0,0,0.68)',
 } as const;
 
 const lime = {
