@@ -79,7 +79,9 @@ export function createMemqServer(supabase: SupabaseClient, userId: string, views
       description: tool.description,
       inputSchema: tool.input,
       annotations: tool.annotations,
-      ...(Object.keys(ui).length ? { _meta: { ui } } : {}),
+      // ChatGPT fills these arguments with files from the conversation, such as
+      // an image it generated. Other hosts ignore the key.
+      ...(Object.keys(ui).length || tool.fileParams ? { _meta: { ...(Object.keys(ui).length ? { ui } : {}), ...(tool.fileParams ? { 'openai/fileParams': tool.fileParams } : {}) } } : {}),
     }, async (args: unknown) => result(await tool.run(args)));
   }
   return server;

@@ -188,7 +188,7 @@ type Listed = { name: string; annotations?: { readOnlyHint?: boolean }; _meta?: 
 Deno.test('without views every tool is offered to the model and nothing points at a page', async () => {
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {})).result?.tools as Listed[];
-  assert(tools.length === 21, `expected 21 tools, saw ${tools.length}`);
+  assert(tools.length === 22, `expected 22 tools, saw ${tools.length}`);
   assert(tools.every((tool) => !tool._meta?.ui), 'a tool was tied to a view that does not exist');
 });
 
@@ -199,11 +199,14 @@ Deno.test('with views, drafts carry their page and whatever writes is left to th
   const by = new Map(tools.map((tool) => [tool.name, tool]));
   assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', views['card-drafts'] as string), 'the draft does not name its page');
   assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm', views['delete-confirm'] as string), 'the confirmation does not name its page');
-  // Every writer is left to a view, except the one that has no view of its own yet.
+  // Every writer is left to a view, except those with no view of their own yet:
+  // editing a lesson's details, and its cover picture, which the host asks the
+  // person to approve.
+  const noViewYet = new Set(['update_lesson', 'set_lesson_covers']);
   for (const tool of tools) {
     const writes = tool.annotations?.readOnlyHint !== true;
     const forViewOnly = tool._meta?.ui?.visibility?.join() === 'app';
-    assert((writes && tool.name !== 'update_lesson') === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes' : 'only reads'} is ${forViewOnly ? 'hidden from' : 'offered to'} the model`);
+    assert((writes && !noViewYet.has(tool.name)) === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes' : 'only reads'} is ${forViewOnly ? 'hidden from' : 'offered to'} the model`);
   }
   const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string; mimeType: string }>;
   assert(listed.length === 4 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));

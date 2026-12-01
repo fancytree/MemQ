@@ -7,9 +7,20 @@ function assert(condition: unknown, message: string): asserts condition { if (!c
 function backend(owner = 'user-a', lessonCount = 1) {
   const writes: Record<string, unknown>[] = [];
   const rpcCalls: Record<string, unknown>[] = [];
+  const stored: Array<{ path: string; type: string; bytes: Uint8Array }> = [];
+  const removed: string[] = [];
   return {
-    writes, rpcCalls,
+    writes, rpcCalls, stored, removed,
     client: {
+      storage: {
+        from(bucket: string) {
+          assert(bucket === 'lesson-covers', `unexpected bucket ${bucket}`);
+          return {
+            async upload(path: string, bytes: Uint8Array, options: { contentType: string }) { stored.push({ path, type: options.contentType, bytes }); return { data: { path }, error: null }; },
+            async remove(paths: string[]) { removed.push(...paths); return { data: [], error: null }; },
+          };
+        },
+      },
       rpc: async (name: string, args: Record<string, unknown>) => {
         rpcCalls.push(args);
         if (name === 'mcp_update_card') {
@@ -237,6 +248,72 @@ Deno.test('turns away an example with a translation after it', async () => {
     const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
     assert(response.includes('cards_created'), `${example}: ${response}`);
   }
+});
+
+const COVER_SVG = '<svg viewBox="0 0 10 10"><script>x()</script><circle cx="5" cy="5" r="4" fill="#c9b"/></svg>';
+Deno.test('saves an SVG cover into the owner’s own folder, and names it on the lesson', async () => {
+  const fake = backend();
+  const response = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId, svg: COVER_SVG }] });
+  assert(response.includes('covers_saved\\":1'), response);
+  const [file] = fake.stored;
+  assert(file && new RegExp(`^user-a/${lessonId}/[0-9a-f-]{36}\\.svg$`).test(file.path) && file.type === 'image/svg+xml', JSON.stringify(fake.stored));
+  assert(!new TextDecoder().decode(file.bytes).includes('script'), 'the SVG was stored uncleaned');
+  const saved = fake.writes.find((write) => write.table === 'lessons');
+  assert(saved?.cover_style === `v2:image:${file.path}`, JSON.stringify(fake.writes));
+});
+
+Deno.test('covers several lessons in one call, each saved or refused on its own', async () => {
+  const fake = backend();
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => String(input).startsWith('https://files.example.test/') ? new Response(png) : new Response('no', { status: 404 })) as typeof fetch;
+  try {
+    const response = await call(fake.client, 'set_lesson_covers', {
+      files: [{ download_url: 'https://files.example.test/cover-1', file_id: 'file_1', mime_type: 'image/png' }],
+      covers: [
+        { lesson_id: lessonId, file: 0 },
+        { lesson_id: '7d1c1c1e-1111-4222-8333-944444444444', svg: COVER_SVG },
+        { lesson_id: lessonId, image_url: 'http://169.254.169.254/latest' },
+        { lesson_id: lessonId, file: 3 },
+      ],
+    });
+    assert(response.includes('covers_saved\\":1'), response);
+    assert(response.includes('Lesson not found') && response.includes('public https') && response.includes('no file at position 3'), response);
+    assert(fake.stored.length === 1 && fake.stored[0].type === 'image/png' && fake.stored[0].path.endsWith('.png'), JSON.stringify(fake.stored));
+  } finally { globalThis.fetch = realFetch; }
+});
+
+Deno.test('a cover takes exactly one picture', async () => {
+  const fake = backend();
+  const both = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId, svg: COVER_SVG, image_url: 'https://cdn.example.com/a.png' }] });
+  const none = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId }] });
+  assert(both.includes('exactly one') && none.includes('exactly one') && fake.stored.length === 0, both + none);
+});
+
+Deno.test('asks ChatGPT for files in the shape it requires', async () => {
+  const fake = backend();
+  const handler = createMcpHandler(() => createMemqServer(fake.client, 'user-a'));
+  const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} }) }));
+  const raw = await response.text();
+  const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
+  const tool = data.result.tools.find((entry: { name: string }) => entry.name === 'set_lesson_covers');
+  assert(JSON.stringify(tool?._meta?.['openai/fileParams']) === '["files"]', JSON.stringify(tool?._meta));
+  assert(tool.inputSchema.properties.files.items.$ref === '#/$defs/OpenAIFile', JSON.stringify(tool.inputSchema.properties.files));
+  const file = tool.inputSchema.$defs?.OpenAIFile;
+  assert(file && ['download_url', 'file_id', 'mime_type', 'file_name'].every((key) => key in file.properties), JSON.stringify(tool.inputSchema.$defs));
+  assert(JSON.stringify([...file.required].sort()) === '["download_url","file_id"]', JSON.stringify(file.required));
+  // Only this tool takes files: no other carries the key.
+  assert(data.result.tools.filter((entry: { _meta?: Record<string, unknown> }) => entry._meta?.['openai/fileParams']).length === 1, 'another tool asks for files');
+});
+
+Deno.test('offers the app’s whole set of cover colours and symbols', async () => {
+  const fake = backend();
+  for (const style of ['v1:stone:sparkle', 'v1:teal:flask', 'v1:butter:calculator']) {
+    const response = await call(fake.client, 'create_lesson', { name: 'Covered', cover_style: style });
+    assert(response.includes('cards_created') && fake.rpcCalls.at(-1)!.p_cover_style === style, `${style}: ${response}`);
+  }
+  const unknown = await call(fake.client, 'create_lesson', { name: 'Covered', cover_style: 'v1:neon:skull' });
+  assert(!unknown.includes('cards_created'), unknown);
 });
 
 Deno.test('lists all lessons across stable pages', async () => {

@@ -19,6 +19,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { COVER_EXTENSION, CoverError, fetchCover, svgPicture, type CoverPicture } from './coverImage.js';
 
 const optionalText = (max: number) => z.string().trim().max(max).optional();
 // How to fill each field is said on the field, because practice is built from
@@ -80,7 +81,19 @@ const languageData = z.object({
   antonyms: relatedWords('Words with the opposite meaning; never invent one to fill the field'),
   collocations: relatedWords('Words the term is commonly used with'),
 }).strict();
-const coverStyle = z.string().regex(/^v1:(lime|lavender|peach|sky|mint|rose):(book-open|layers|code|briefcase|star|zap|globe|EN|IT|ES|FR|DE|中文|日本語)$/).describe('Cover style in v1:palette:symbol format.');
+// The app's whole set (lib/lessonCover.ts, theme/colors.ts), and the database's
+// check in mcp_create_lesson: the three must name the same colours and symbols.
+export const COVER_PALETTES = ['lime', 'lavender', 'peach', 'sky', 'mint', 'rose', 'butter', 'blue', 'teal', 'plum', 'clay', 'stone'] as const;
+export const COVER_SYMBOLS = ['book-open', 'layers', 'code', 'briefcase', 'star', 'zap', 'music', 'flask', 'palette', 'heart', 'leaf', 'calculator', 'clock', 'sparkle', 'globe', 'EN', 'IT', 'ES', 'FR', 'DE', '中文', '日本語'] as const;
+const coverStyle = z.string().regex(new RegExp(`^v1:(${COVER_PALETTES.join('|')}):(${COVER_SYMBOLS.join('|')})$`))
+  .describe(`A colour and a symbol, as v1:<colour>:<symbol>. Colours (soft gradients): ${COVER_PALETTES.join(', ')}. Symbols for a knowledge lesson: book-open, layers, code, briefcase, star, zap, music, flask, palette, heart, leaf, calculator, clock, sparkle. For a language lesson: globe, or the language itself as EN, IT, ES, FR, DE, 中文, 日本語. Pick what fits the subject, e.g. v1:teal:flask for chemistry or v1:peach:日本語 for Japanese.`);
+// A file ChatGPT hands to a tool. Its shape is ChatGPT's (openai/fileParams): all
+// four fields declared, the first two required, under this name in $defs.
+const openAIFile = z.object({
+  download_url: z.string().max(4000), file_id: z.string().max(400),
+  mime_type: z.string().max(200).optional(), file_name: z.string().max(400).optional(),
+}).meta({ id: 'OpenAIFile' });
+const COVERS_PER_CALL = 20;
 const card = z.object({
   term: z.string().trim().min(1).max(300)
     .describe('The concept, or in a language lesson the word, phrase or pattern in the language being learned.'),
@@ -273,6 +286,8 @@ export type MemqTool = {
    *  conversation that is only text. A writer with no view of its own stays with
    *  the model. */
   readonly savedIn?: MemqViewName;
+  /** Top-level arguments that ChatGPT fills with files from the conversation. */
+  readonly fileParams?: string[];
   /** Validates `args` against `input`, then runs. Returns the plain result value;
    *  wrapping it for the wire is the transport's job. Throws on refusal. */
   readonly run: (args: unknown) => Promise<unknown>;
@@ -289,6 +304,7 @@ function tool<S extends z.ZodType>(definition: {
   annotations: MemqToolAnnotations;
   view?: MemqViewName;
   savedIn?: MemqViewName;
+  fileParams?: string[];
   run: (args: z.output<S>) => Promise<unknown>;
 }): MemqTool {
   return {
@@ -299,6 +315,7 @@ function tool<S extends z.ZodType>(definition: {
     annotations: definition.annotations,
     view: definition.view,
     savedIn: definition.savedIn,
+    fileParams: definition.fileParams,
     // Parsed outside the guard: what is wrong with the arguments is ours to say,
     // and the caller needs to hear it. Only what happens after that is hidden.
     run: async (args: unknown) => {
@@ -396,16 +413,74 @@ export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] 
     tool({
       name: 'update_lesson',
       title: 'Edit a lesson',
-      description: 'Update only the supplied fields of an owned lesson. Null clears an optional description, deadline, or cover style. Only edit as requested.',
+      description: 'Update only the supplied fields of an owned lesson. Null clears an optional description, deadline, or cover style. A cover style replaces a cover picture. For a cover picture, use set_lesson_covers. Only edit as requested.',
       input: z.object({ lesson_id: z.uuid(), name: z.string().trim().min(1).max(160).optional(), description: z.string().trim().max(2000).nullable().optional(), learning_mode: z.enum(['knowledge', 'language']).optional(), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional() }).refine((v) => atLeastOne(v, ['name', 'description', 'learning_mode', 'deadline', 'cover_style']), 'Provide at least one field to update.'),
       annotations: write,
       run: async ({ lesson_id, ...changes }) => {
         const update = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
         if (typeof update.description === 'string' && !update.description) update.description = null;
+        // A new cover style replaces a picture; the picture is then no one's cover.
+        const { data: before } = 'cover_style' in update
+          ? await supabase.from('lessons').select('cover_style').eq('id', lesson_id).eq('user_id', userId).maybeSingle()
+          : { data: null };
         const { data, error } = await supabase.from('lessons').update(update).eq('id', lesson_id).eq('user_id', userId).select('id, name, description, learning_mode, deadline, cover_style').maybeSingle();
         if (error) throw new UserFacingToolError('The lesson update result is unknown. List lessons and inspect the lesson before retrying.');
         if (!data) throw new UserFacingToolError('Lesson not found or not accessible.');
+        const picture = typeof before?.cover_style === 'string' && before.cover_style.startsWith('v2:image:') ? before.cover_style.slice('v2:image:'.length) : null;
+        if (picture && data.cover_style !== before?.cover_style) await supabase.storage.from('lesson-covers').remove([picture]).catch(() => {});
         return { lesson: data };
+      },
+    }),
+    tool({
+      name: 'set_lesson_covers',
+      title: 'Give lessons cover pictures',
+      description: 'Give one or more of the person’s lessons a cover picture, when they ask for covers. Make each picture with whatever you can: your own image generation (pass the images in files), an image another of your tools made (image_url: a public https link to a PNG, JPEG, WebP or SVG), or an SVG you draw yourself (svg). A cover is shown small and square, so draw one simple, bold picture of the lesson’s subject, without words. An SVG needs a viewBox, uses only shapes, gradients and text, and nothing that runs or loads. Up to 20 lessons in one call; each is saved or refused on its own. To go back to a colour-and-symbol cover, use update_lesson with cover_style.',
+      input: z.object({
+        files: z.array(openAIFile).max(COVERS_PER_CALL).optional()
+          .describe('Images you generated in this conversation, passed as files. A cover names one by its position here, from 0.'),
+        covers: z.array(z.object({
+          lesson_id: z.uuid(),
+          file: z.number().int().min(0).max(COVERS_PER_CALL - 1).optional().describe('Position in files of this lesson’s picture.'),
+          image_url: z.string().trim().max(2000).optional().describe('A public https link to the picture, from another tool you have.'),
+          svg: z.string().max(100_000).optional().describe('An SVG you drew: square viewBox, simple shapes, no words.'),
+        }).strict().refine((cover) => [cover.file, cover.image_url, cover.svg].filter((value) => value !== undefined).length === 1, 'Give each cover exactly one of file, image_url or svg.'))
+          .min(1).max(COVERS_PER_CALL),
+      }).strict(),
+      annotations: { ...write, openWorldHint: true },
+      fileParams: ['files'],
+      run: async ({ files, covers }) => {
+        const results = [];
+        for (const cover of covers) {
+          try {
+            const { data: lesson, error } = await supabase.from('lessons').select('id, name, cover_style').eq('id', cover.lesson_id).eq('user_id', userId).maybeSingle();
+            if (error || !lesson) throw new CoverError('Lesson not found or not accessible.');
+            let picture: CoverPicture;
+            if (cover.svg !== undefined) picture = svgPicture(cover.svg);
+            else if (cover.image_url !== undefined) picture = await fetchCover(cover.image_url);
+            else {
+              const file = files?.[cover.file as number];
+              if (!file) throw new CoverError(`There is no file at position ${cover.file}.`);
+              picture = await fetchCover(file.download_url);
+            }
+            const path = `${userId}/${lesson.id}/${crypto.randomUUID()}.${COVER_EXTENSION[picture.type]}`;
+            const bucket = supabase.storage.from('lesson-covers');
+            const { error: uploadError } = await bucket.upload(path, picture.bytes, { contentType: picture.type, upsert: false });
+            if (uploadError) throw new CoverError('The picture could not be stored. Try again in a moment.');
+            const { data: saved, error: saveError } = await supabase.from('lessons').update({ cover_style: `v2:image:${path}` })
+              .eq('id', lesson.id).eq('user_id', userId).select('id').maybeSingle();
+            if (saveError || !saved) {
+              await bucket.remove([path]).catch(() => {});
+              throw new CoverError('The cover could not be saved. Try again in a moment.');
+            }
+            // The picture it replaces is no longer anyone's cover.
+            const before = typeof lesson.cover_style === 'string' && lesson.cover_style.startsWith('v2:image:') ? lesson.cover_style.slice('v2:image:'.length) : null;
+            if (before) await bucket.remove([before]).catch(() => {});
+            results.push({ lesson_id: lesson.id, lesson: lesson.name, saved: true, kind: picture.type === 'image/svg+xml' ? 'svg' : 'image' });
+          } catch (failure) {
+            results.push({ lesson_id: cover.lesson_id, saved: false, error: failure instanceof CoverError ? failure.message : 'The cover could not be saved.' });
+          }
+        }
+        return { covers_saved: results.filter((result) => result.saved).length, results };
       },
     }),
     tool({

@@ -6,7 +6,9 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { dialog } from '@/lib/dialog';
 import { CloseButton, RoundAction } from '@/components/ui/RoundButtons';
 import { LessonCover } from '@/components/LessonCover';
-import { encodeLessonCover, getStoredLessonCover, knowledgeSymbols, languageSymbols, removeStoredLessonCover, resolveLessonCover, setStoredLessonCover } from '@/lib/lessonCover';
+import { CoverCropper, type CropSource } from '@/components/CoverCropper';
+import { forgetCoverPicture, storeCoverPicture } from '@/lib/coverPicture';
+import { coverPicturePath, encodeCoverPicture, encodeLessonCover, getStoredLessonCover, knowledgeSymbols, languageSymbols, removeStoredLessonCover, resolveLessonCover, setStoredLessonCover } from '@/lib/lessonCover';
 import { lessonCoverPalettes } from '@/theme/colors';
 import { LearningModeSelector } from '@/components/ui/LearningModeSelector';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -27,6 +29,15 @@ import { Field } from '@/components/ui/Field';
 export const options = { headerShown: false };
 
 
+type PhotoPicker = {
+  requestMediaLibraryPermissionsAsync: () => Promise<{ status: string }>;
+  launchImageLibraryAsync: (options: { mediaTypes?: string[]; quality?: number }) => Promise<{ canceled: boolean; assets?: Array<{ uri?: string }> }>;
+};
+type PhotoRedraw = {
+  ImageManipulator: { manipulate: (uri: string) => { renderAsync: () => Promise<{ saveAsync: (options: { format: string; compress?: number }) => Promise<{ uri: string; width: number; height: number }> }> } };
+  SaveFormat: { JPEG: string };
+};
+
 export default function LessonSettingsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -45,7 +56,15 @@ export default function LessonSettingsScreen() {
   const [cardCount, setCardCount] = useState(0);
   const [coverSupported, setCoverSupported] = useState(false);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
+  /** The cover as loaded, so a picture it replaces can be let go after saving. */
+  const [savedCover, setSavedCover] = useState<string | null>(null);
+  /** A cropped photo on this device, uploaded only when the lesson is saved. */
+  const [newPicture, setNewPicture] = useState<string | null>(null);
+  const [cropping, setCropping] = useState<CropSource | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const coverChoice = resolveLessonCover(id || '', learningMode, coverStyle);
+  const showsPicture = !!newPicture || !!coverPicturePath(coverStyle);
+  const choosePreset = (style: string) => { setNewPicture(null); setCoverStyle(style); };
   const busy = saving || deleting;
   const goBack = () => safeBack(id ? `/lessons/${id}` : '/(tabs)/library');
 
@@ -66,6 +85,7 @@ export default function LessonSettingsScreen() {
         setCardCount(count ?? 0);
         setCoverSupported(Object.prototype.hasOwnProperty.call(data, 'cover_style'));
         setCoverStyle(data.cover_style || localCover);
+        setSavedCover(data.cover_style || null);
         setLessonName(data.name || ''); setDescription(data.description || '');
         setLearningMode(data.learning_mode === 'language' ? 'language' : 'knowledge');
         const date = data.deadline ? new Date(data.deadline) : null;
@@ -80,6 +100,32 @@ export default function LessonSettingsScreen() {
   const invalidate = async (userId: string) => {
     await Promise.all([clearCache('LESSON_DETAIL', id), clearCache('DASHBOARD', userId), clearCache('LESSONS', userId)]);
   };
+  /** A photo from the library, redrawn upright (and without where it was taken),
+   *  then handed to the cropper. Nothing is uploaded until the lesson is saved. */
+  const pickPhoto = async () => {
+    if (preparing) return;
+    let picker: PhotoPicker;
+    let manipulator: PhotoRedraw;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      picker = require('expo-image-picker') as PhotoPicker;
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      manipulator = require('expo-image-manipulator') as PhotoRedraw;
+    } catch { dialog('Unavailable', 'Photos cannot be chosen in this build.'); return; }
+    const { status } = await picker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') { dialog('Permission needed', 'Allow access to your photos to choose a cover.'); return; }
+    const result = await picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+    const uri = result.canceled ? null : result.assets?.[0]?.uri;
+    if (!uri) return;
+    setPreparing(true);
+    try {
+      const drawn = await manipulator.ImageManipulator.manipulate(uri).renderAsync();
+      const saved = await drawn.saveAsync({ format: manipulator.SaveFormat.JPEG, compress: 0.92 });
+      setCropping({ uri: saved.uri, width: saved.width, height: saved.height });
+    } catch { dialog('Could not open that photo', 'Try another one.'); }
+    finally { setPreparing(false); }
+  };
+
   const save = async () => {
     if (busy || !id) return;
     if (!lessonName.trim()) { setError('Please enter a lesson name.'); return; }
@@ -87,12 +133,19 @@ export default function LessonSettingsScreen() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('User not authenticated');
+      // A photo goes up first, so the lesson only ever names a picture that exists.
+      const uploaded = coverSupported && newPicture ? await storeCoverPicture(user.id, id, newPicture) : null;
+      const cover = uploaded ? encodeCoverPicture(uploaded)
+        : coverPicturePath(coverStyle) ? coverStyle as string
+        : encodeLessonCover(coverChoice);
       const { error: failure } = await supabase.from('lessons').update({
         name: lessonName.trim(), description: description.trim() || null,
         learning_mode: learningMode, deadline: deadline?.toISOString() || null,
-        ...(coverSupported ? { cover_style: encodeLessonCover(coverChoice) } : {}),
+        ...(coverSupported ? { cover_style: cover } : {}),
       }).eq('id', id).eq('user_id', user.id);
-      if (failure) throw failure;
+      if (failure) { if (uploaded) forgetCoverPicture(uploaded); throw failure; }
+      const replaced = coverPicturePath(savedCover);
+      if (coverSupported && replaced && replaced !== coverPicturePath(cover)) forgetCoverPicture(replaced);
       if (coverSupported) await removeStoredLessonCover(id);
       else await setStoredLessonCover(id, encodeLessonCover(coverChoice));
       await invalidate(user.id); goBack();
@@ -107,6 +160,8 @@ export default function LessonSettingsScreen() {
       if (!user) throw new Error('User not authenticated');
       const { error: failure } = await supabase.from('lessons').delete().eq('id', id).eq('user_id', user.id);
       if (failure) throw failure;
+      const picture = coverPicturePath(savedCover);
+      if (picture) forgetCoverPicture(picture);
       await invalidate(user.id); setShowDelete(false);
       router.dismissTo('/(tabs)/library');
     } catch (failure) { dialog('Could not delete lesson', failure instanceof Error ? failure.message : 'Please try again.'); }
@@ -121,6 +176,8 @@ export default function LessonSettingsScreen() {
   </SafeAreaView>;
 
   return <SafeAreaView style={styles.screen} edges={['top']}>
+    <CoverCropper source={cropping} onCancel={() => setCropping(null)}
+      onDone={(uri) => { setCropping(null); setNewPicture(uri); }} />
     <LinearGradient pointerEvents="none" colors={[colors.limePale, colors.limeBright, colors.bg]} style={[styles.headerGradient, { top: -insets.top, height: insets.top + 170 }]} />
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <View style={styles.navigation}>
@@ -136,18 +193,21 @@ export default function LessonSettingsScreen() {
         <View style={[fieldGroup, styles.group]}>
           <FieldLabel>Cover</FieldLabel>
           <View style={styles.coverRow}>
-            <LessonCover id={id || ''} mode={learningMode} width={64} height={64} choice={coverChoice} />
-            <View style={styles.coverCopy}><Text style={styles.coverTitle}>Make it yours</Text><Text style={styles.coverHint}>Choose a color and icon.</Text></View>
+            <LessonCover id={id || ''} mode={learningMode} width={64} height={64}
+              {...(showsPicture ? { coverStyle, localPicture: newPicture } : { choice: coverChoice })} />
+            <View style={styles.coverCopy}><Text style={styles.coverTitle}>Make it yours</Text><Text style={styles.coverHint}>{coverSupported ? 'A photo, or a color and icon.' : 'Choose a color and icon.'}</Text></View>
             <Pressable accessibilityRole="button" accessibilityLabel={showCoverPicker ? 'Close cover options' : 'Change cover'} disabled={busy} onPress={() => setShowCoverPicker(!showCoverPicker)} style={styles.coverButton}><Text style={styles.link}>{showCoverPicker ? 'Done' : 'Change'}</Text></Pressable>
           </View>
           {showCoverPicker && <View style={styles.coverOptions}>
+            {coverSupported && <Button size="sm" variant="secondary" width="hug" label={showsPicture ? 'Choose another photo' : 'Upload a photo'}
+              loading={preparing} disabled={busy} onPress={() => void pickPhoto()} />}
             <Text style={styles.coverOptionLabel}>Color</Text>
             <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverChoices}>
-              {lessonCoverPalettes.map((palette) => <Pressable key={palette.id} accessibilityRole="radio" accessibilityLabel={palette.label} accessibilityState={{ selected: coverChoice.palette === palette.id }} onPress={() => setCoverStyle(encodeLessonCover({ ...coverChoice, palette: palette.id }))} style={[styles.coverChoice, coverChoice.palette === palette.id && styles.coverChoiceSelected]}><LinearGradient colors={palette.colors} style={styles.coverSwatch} /></Pressable>)}
+              {lessonCoverPalettes.map((palette) => <Pressable key={palette.id} accessibilityRole="radio" accessibilityLabel={palette.label} accessibilityState={{ selected: !showsPicture && coverChoice.palette === palette.id }} onPress={() => choosePreset(encodeLessonCover({ ...coverChoice, palette: palette.id }))} style={[styles.coverChoice, !showsPicture && coverChoice.palette === palette.id && styles.coverChoiceSelected]}><LinearGradient colors={palette.colors} style={styles.coverSwatch} /></Pressable>)}
             </ScrollView>
             <Text style={styles.coverOptionLabel}>{learningMode === 'language' ? 'Language' : 'Icon'}</Text>
             <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverChoices}>
-              {(learningMode === 'language' ? languageSymbols : knowledgeSymbols).map((symbol) => <Pressable key={symbol} accessibilityRole="radio" accessibilityLabel={symbol} accessibilityState={{ selected: coverChoice.symbol === symbol }} onPress={() => setCoverStyle(encodeLessonCover({ ...coverChoice, symbol }))} style={[styles.coverChoice, coverChoice.symbol === symbol && styles.coverChoiceSelected]}><LessonCover id={id || ''} mode={learningMode} width={38} height={38} choice={{ ...coverChoice, symbol }} /></Pressable>)}
+              {(learningMode === 'language' ? languageSymbols : knowledgeSymbols).map((symbol) => <Pressable key={symbol} accessibilityRole="radio" accessibilityLabel={symbol} accessibilityState={{ selected: !showsPicture && coverChoice.symbol === symbol }} onPress={() => choosePreset(encodeLessonCover({ ...coverChoice, symbol }))} style={[styles.coverChoice, !showsPicture && coverChoice.symbol === symbol && styles.coverChoiceSelected]}><LessonCover id={id || ''} mode={learningMode} width={38} height={38} choice={{ ...coverChoice, symbol }} /></Pressable>)}
             </ScrollView>
           </View>}
         </View>

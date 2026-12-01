@@ -29,6 +29,14 @@ export const getStoredLessonCover = (id: string) => AsyncStorage.getItem(key(id)
 export const setStoredLessonCover = (id: string, value: string) => AsyncStorage.setItem(key(id), value);
 export const removeStoredLessonCover = (id: string) => AsyncStorage.removeItem(key(id));
 export const encodeLessonCover = (choice: CoverChoice) => `v1:${choice.palette}:${choice.symbol}`;
+/** A cover can also be a picture: one the person uploaded, or one their own AI made
+ *  through MemQ's MCP tools. It lives in the lesson-covers bucket and is named in
+ *  the same column, which an older app reads as an unknown style and covers with
+ *  colour and symbol instead (see 20261201100000_add_lesson_cover_images.sql). */
+const PICTURE = 'v2:image:';
+export const coverPicturePath = (value?: string | null): string | null =>
+  value?.startsWith(PICTURE) ? value.slice(PICTURE.length) || null : null;
+export const encodeCoverPicture = (path: string) => `${PICTURE}${path}`;
 export function resolveLessonCover(id: string, mode: 'knowledge' | 'language' | undefined, value?: string | null): CoverChoice {
   const [, palette, symbol] = value?.split(':') || [];
   const validPalette = lessonCoverPalettes.find((item) => item.id === palette);
