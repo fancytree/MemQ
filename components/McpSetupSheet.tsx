@@ -49,8 +49,8 @@ const AFTER: Step[] = [
     body: 'It opens MemQ. Say yes to the connection and sign in. Nothing is shared until you do.',
   },
   {
-    title: 'Ask it for a lesson',
-    body: 'Say what you want to learn. The cards appear in the chat: keep the ones you want and save.',
+    title: 'Ask for a lesson, or for yours',
+    body: 'Say what you want to learn, keep the cards you want and save. Or ask to see your lessons, and rename, move, merge or delete them right in the chat.',
   },
 ];
 
@@ -73,7 +73,7 @@ const CLIENTS: Client[] = [
         body: `Choose Add custom connector, name it MemQ and give it ${address}. Then choose Connect.`,
       },
     ],
-    note: 'Claude keeps what it learned when you added MemQ. If MemQ has changed since, remove the connector and add it again.',
+    note: 'When a button in MemQ asks Claude to write something, Claude checks with you before sending it. If MemQ has changed since you added it, remove the connector and add it again.',
   },
   {
     name: 'ChatGPT',
@@ -130,8 +130,9 @@ function List({ onChoose, offerDismiss, dismissed, onDismiss, onConnected }: {
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.body}>
       <Text style={styles.intro}>
-        Connect MemQ to Claude or ChatGPT. Ask there for a lesson, keep the cards you
-        want, and they land here.
+        Connect MemQ to Claude or ChatGPT. Ask there for new lessons, or to see and
+        tidy the ones you have. It reaches your lessons, cards and practice
+        questions, never your progress.
       </Text>
 
       <Text style={styles.sectionLabel}>Which app are you using?</Text>

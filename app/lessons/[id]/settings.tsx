@@ -8,7 +8,7 @@ import { CloseButton, RoundAction } from '@/components/ui/RoundButtons';
 import { LessonCover } from '@/components/LessonCover';
 import { CoverCropper, type CropSource } from '@/components/CoverCropper';
 import { forgetCoverPicture, storeCoverPicture } from '@/lib/coverPicture';
-import { coverPicturePath, encodeCoverPicture, encodeLessonCover, getStoredLessonCover, knowledgeSymbols, languageSymbols, removeStoredLessonCover, resolveLessonCover, setStoredLessonCover } from '@/lib/lessonCover';
+import { coverPicturePath, encodeCoverPicture, encodeLessonCover, getStoredLessonCover, coverSymbolsFor, removeStoredLessonCover, resolveLessonCover, setStoredLessonCover } from '@/lib/lessonCover';
 import { lessonCoverPalettes } from '@/theme/colors';
 import MenuItem from '@/components/MenuItem';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -229,15 +229,15 @@ export default function LessonSettingsScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel={showCoverPicker ? 'Close cover options' : 'Change cover'} disabled={busy} onPress={() => setShowCoverPicker(!showCoverPicker)} style={styles.coverButton}><Text style={styles.link}>{showCoverPicker ? 'Done' : 'Change'}</Text></Pressable>
           </View>
           {showCoverPicker && <View style={styles.coverOptions}>
-            {coverSupported && <Button size="sm" variant="secondary" width="hug" label={showsPicture ? 'Choose another photo' : 'Upload a photo'}
+            {coverSupported && <Button size="sm" variant="secondary" width="hug" flat label={showsPicture ? 'Choose another photo' : 'Upload a photo'}
               loading={preparing} disabled={busy} onPress={() => void pickPhoto()} />}
             <Text style={styles.coverOptionLabel}>Color</Text>
             <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverChoices}>
               {lessonCoverPalettes.map((palette) => <Pressable key={palette.id} accessibilityRole="radio" accessibilityLabel={palette.label} accessibilityState={{ selected: !showsPicture && coverChoice.palette === palette.id }} onPress={() => choosePreset(encodeLessonCover({ ...coverChoice, palette: palette.id }))} style={[styles.coverChoice, !showsPicture && coverChoice.palette === palette.id && styles.coverChoiceSelected]}><LinearGradient colors={palette.colors} style={styles.coverSwatch} /></Pressable>)}
             </ScrollView>
-            <Text style={styles.coverOptionLabel}>{learningMode === 'language' ? 'Language' : 'Icon'}</Text>
+            <Text style={styles.coverOptionLabel}>Icon</Text>
             <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverChoices}>
-              {(learningMode === 'language' ? languageSymbols : knowledgeSymbols).map((symbol) => <Pressable key={symbol} accessibilityRole="radio" accessibilityLabel={symbol} accessibilityState={{ selected: !showsPicture && coverChoice.symbol === symbol }} onPress={() => choosePreset(encodeLessonCover({ ...coverChoice, symbol }))} style={[styles.coverChoice, !showsPicture && coverChoice.symbol === symbol && styles.coverChoiceSelected]}><LessonCover id={id || ''} mode={learningMode} width={38} height={38} choice={{ ...coverChoice, symbol }} /></Pressable>)}
+              {coverSymbolsFor(learningMode).map((symbol) => <Pressable key={symbol} accessibilityRole="radio" accessibilityLabel={symbol} accessibilityState={{ selected: !showsPicture && coverChoice.symbol === symbol }} onPress={() => choosePreset(encodeLessonCover({ ...coverChoice, symbol }))} style={[styles.coverChoice, !showsPicture && coverChoice.symbol === symbol && styles.coverChoiceSelected]}><LessonCover id={id || ''} mode={learningMode} width={38} height={38} choice={{ ...coverChoice, symbol }} /></Pressable>)}
             </ScrollView>
           </View>}
         </View>

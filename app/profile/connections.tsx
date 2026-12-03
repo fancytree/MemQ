@@ -89,7 +89,7 @@ function ConnectionsScreen() {
     <SecondaryPageNav onBack={() => safeBack('/profile/settings')} />
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>Connected apps</Text>
-      <Text style={styles.intro}>Manage the apps you’ve connected to your MemQ account.</Text>
+      <Text style={styles.intro}>Apps connected here can see and change your lessons, cards and practice questions. They never see your progress.</Text>
       {/* The half this screen was missing: it could show what was connected and take
           it away, but never said how to connect anything in the first place. */}
       <Card onPress={() => setShowHow(true)} accessibilityLabel="How to connect an app"

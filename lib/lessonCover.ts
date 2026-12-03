@@ -19,6 +19,10 @@ export const knowledgeSymbols = [
 /** How many of the above are also handed out automatically. */
 export const DEALT_SYMBOLS = 6;
 export const languageSymbols = ['globe', 'EN', 'IT', 'ES', 'FR', 'DE', '中文', '日本語'] as const;
+/** What a lesson's cover may show: a language lesson its language or any of the
+ *  knowledge symbols, a knowledge lesson those symbols. */
+export const coverSymbolsFor = (mode: 'knowledge' | 'language' | undefined): readonly CoverSymbol[] =>
+  mode === 'language' ? [...languageSymbols, ...knowledgeSymbols] : knowledgeSymbols;
 /** The same, for colours: the first six of lessonCoverPalettes. */
 export const DEALT_PALETTES = 6;
 export type CoverSymbol = typeof knowledgeSymbols[number] | typeof languageSymbols[number];
@@ -40,7 +44,7 @@ export const encodeCoverPicture = (path: string) => `${PICTURE}${path}`;
 export function resolveLessonCover(id: string, mode: 'knowledge' | 'language' | undefined, value?: string | null): CoverChoice {
   const [, palette, symbol] = value?.split(':') || [];
   const validPalette = lessonCoverPalettes.find((item) => item.id === palette);
-  const symbols: readonly string[] = mode === 'language' ? languageSymbols : knowledgeSymbols;
+  const symbols: readonly string[] = coverSymbolsFor(mode);
   let hash = 0;
   for (const char of id) hash = ((hash * 31) + char.charCodeAt(0)) >>> 0;
   // Over the first few only, so that a colour or a symbol added later cannot
