@@ -10,7 +10,7 @@
   The host gives the page its type, its surfaces and its lines through style
   variables, and the page uses those for everything structural, so it sits in
   Claude like Claude and in ChatGPT like ChatGPT. MemQ's own colour is kept to
-  what the sketches give it: the purple action with its darker lip, the lesson's
+  what the sketches give it: the purple action, the lesson's
   cover, and the lime tick. The values below the host's names are only what is
   drawn when a host sends none.
 
@@ -37,7 +37,6 @@
   --font-heading-sm-size: 16px;
   --font-heading-sm-line-height: 22px;
   --memq-action: #6c3cbc;
-  --memq-action-lip: #4b2c78;
   --memq-action-ink: #6c3cbc;
   --memq-cover-ink: #4b2c78;
   --memq-tick: #f4fab1;
@@ -96,8 +95,10 @@ b { font-weight: var(--font-weight-semibold); }
   flex: 1; min-height: 44px; padding: 0 16px; border-radius: 999px;
   font: inherit; font-weight: var(--font-weight-semibold); cursor: pointer;
 }
-.btn-primary { background: var(--memq-action); color: #ffffff; border: 0; border-bottom: 3px solid var(--memq-action-lip); }
-.btn-primary:active:not(:disabled) { transform: translateY(1px); }
+/* Flat: the view is a card in the conversation, and a button on a card has no
+   lip. Pressing dims it. */
+.btn-primary { background: var(--memq-action); color: #ffffff; border: 0; }
+.btn-primary:active:not(:disabled) { opacity: 0.85; }
 .btn-secondary { background: var(--color-background-primary); color: var(--color-text-primary); border: 1px solid var(--color-border-primary); font-weight: inherit; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn-wide { width: 100%; flex: none; }

@@ -42,3 +42,6 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Python bytecode from the test scripts
+__pycache__/

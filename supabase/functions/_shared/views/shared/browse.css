@@ -1,0 +1,99 @@
+/*
+  Lessons or cards to look through and act on (lesson-list, lesson-detail): each
+  tile opens when pressed, and has a box to tick it for the buttons that appear
+  below. Set into a page after view.css and picker.css.
+*/
+.row {
+  display: flex; align-items: flex-start; min-width: 0; position: relative;
+  border-radius: 12px; background: var(--color-background-secondary); border: 1px solid transparent;
+}
+.row.on { border-color: var(--memq-action); }
+.row .tick { flex: none; display: flex; padding: 12px 0 12px 12px; cursor: pointer; position: relative; }
+.row input { position: absolute; opacity: 0; width: 22px; height: 22px; margin: 0; }
+.row input:checked + .box { background: var(--memq-tick); border-color: var(--memq-action); }
+.row input:checked + .box svg { visibility: visible; }
+.row input:focus-visible + .box { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
+/* A card: pressing anywhere on it ticks it. */
+.row.pick-row { gap: 12px; padding: 12px; cursor: pointer; }
+.row.busy { opacity: 0.6; }
+.row .open:disabled { cursor: default; }
+/* Beside a lesson's cover (56), the box sits level with the cover's middle. */
+.row.with-cover .box { margin-top: calc((56px - 22px) / 2); }
+.row .open {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  background: none; border: 0; border-radius: 12px; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.row .open:active { opacity: 0.85; }
+.row .open:focus-visible { outline: 2px solid var(--memq-action-ink); outline-offset: -2px; }
+.top { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.bottom {
+  display: flex; justify-content: space-between; gap: 12px;
+  font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height);
+}
+.bottom .count { font-weight: var(--font-weight-semibold); }
+.bottom .left { color: var(--color-text-secondary); white-space: nowrap; }
+.bottom .left.past { color: var(--color-text-tertiary); }
+/* A row of several buttons: each keeps its words on one line, and a button
+   that does not fit goes to the next line whole. */
+.wrap { flex-wrap: wrap; }
+.wrap .btn { flex: 1 1 auto; white-space: nowrap; }
+@container (min-width: 520px) {
+  .wrap .btn { flex: none; min-width: 0; }
+}
+.btn-quiet-danger { color: var(--color-text-danger); }
+/* An icon alone, the same height as a pill beside it. */
+.btn.btn-icon, .actions .btn.btn-icon, .wrap .btn.btn-icon {
+  flex: none; width: 44px; min-width: 44px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+/* Words with an icon before them (+ Add cards). */
+.btn.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn.with-icon .glyph { display: inline-flex; }
+/* What is ticked, Clear, and its buttons on the right, on one line. */
+.chosen { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.chosen .what { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
+.chosen .what .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chosen .what .link { flex: none; }
+.chosen .tools { flex: none; display: flex; gap: 8px; }
+.chosen .tools .btn:not(.btn-icon) { flex: none; width: auto; min-width: 0; }
+.footer .note, .footer .error { margin-top: 12px; }
+
+/* Above the list: + Add lesson, + Add cards. */
+.actions.add { margin: 0 0 16px; }
+.note + .actions.add { margin-top: 12px; margin-bottom: 0; }
+/* One lesson: back to the list, then its cover, name and buttons. */
+.back { display: block; margin: -12px 0 0; }
+.lesson-head { display: flex; gap: 12px; align-items: flex-start; }
+.lesson-head .text { flex: 1; }
+.lesson-head .about { -webkit-line-clamp: 3; }
+.lesson-head .tools { flex: none; display: flex; gap: 4px; }
+.lesson-head + .bottom { margin-top: 10px; }
+.cards { margin-top: 16px; }
+/* Confirmations: what it acts on, then the buttons. */
+.view > .lead { font-weight: var(--font-weight-semibold); margin-bottom: 12px; }
+.pick.only { cursor: default; }
+.pick .count { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.pick.off .count { color: var(--color-text-tertiary); }
+.pick.choice .box { border-radius: 999px; }
+.pick.choice.on { border-color: var(--memq-action); }
+.pick.choice:has(> .art) > .box { margin-top: calc((56px - 22px) / 2); }
+/* Renaming: the label and its count on one line. */
+.field-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.field-row .count { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); }
+.edit-head { align-items: center; }
+.edit-head .link { align-self: flex-start; }
+/* Over the tiles: select all on the left, level with the tiles' boxes; the add
+   button on the right. */
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.toolbar.under { margin: 12px 0 0; }
+.toolbar.under + .cards { margin-top: 12px; }
+.toolbar.alone { justify-content: flex-end; }
+.toolbar .btn { flex: none; }
+.select-all {
+  display: flex; align-items: center; gap: 12px; min-height: 44px; padding-left: 13px; position: relative; cursor: pointer;
+  color: var(--color-text-secondary); font-size: var(--font-text-sm-size); font-weight: var(--font-weight-semibold);
+}
+.select-all input { position: absolute; opacity: 0; width: 22px; height: 22px; margin: 0; }
+.select-all input:checked + .box, .select-all.some .box { background: var(--memq-tick); border-color: var(--memq-action); }
+.select-all input:checked + .box svg, .select-all.some .box svg { visibility: visible; }
+.select-all input:focus-visible + .box { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }

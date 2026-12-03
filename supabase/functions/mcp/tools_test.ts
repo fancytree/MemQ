@@ -98,21 +98,13 @@ Deno.test('updates owned lessons and cards with only requested fields', async ()
 
 Deno.test('rejects unconfirmed deletion and foreign lesson mutations', async () => {
   const fake = backend('user-b');
-  const noConfirm = await call(fake.client, 'delete_lesson', { lesson_id: lessonId, confirm: false });
+  const noConfirm = await call(fake.client, 'delete_lessons', { lesson_ids: [lessonId], confirm: false });
   const foreignLesson = await call(fake.client, 'update_lesson', { lesson_id: lessonId, name: 'Changed' });
-  const foreignCard = await call(fake.client, 'delete_card', { lesson_id: lessonId, card_id: lessonId, confirm: true });
   assert(noConfirm.includes('error') || noConfirm.includes('isError'), noConfirm);
-  assert(foreignLesson.includes('not accessible') && foreignCard.includes('not accessible'), `${foreignLesson} ${foreignCard}`);
+  assert(foreignLesson.includes('not accessible'), foreignLesson);
   assert(fake.writes.length === 0, 'unauthorized mutation');
 });
-
-Deno.test('deletes owned lesson and card only when confirmed', async () => {
-  const fake = backend();
-  const card = await call(fake.client, 'delete_card', { lesson_id: lessonId, card_id: lessonId, confirm: true });
-  const lesson = await call(fake.client, 'delete_lesson', { lesson_id: lessonId, confirm: true });
-  assert(card.includes('deleted_card') && lesson.includes('deleted_lesson'), `${card} ${lesson}`);
-  assert(fake.writes.length === 2 && fake.writes.every((w) => w.action === 'delete'), 'deletions not recorded');
-});
+// Deleting, and asking first, is tested in deletes_test.ts.
 Deno.test('cannot add cards to another user’s lesson', async () => {
   const fake = backend('user-b');
   const response = await call(fake.client, 'add_cards', { lesson_id: lessonId, cards: [{ term: 'Cell', definition: 'Unit' }] });
@@ -178,11 +170,11 @@ Deno.test('publishes flat question objects in the MCP tool catalogue', async () 
   const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) }));
   const raw = await response.text();
   const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
-  const expected = ['list_lessons', 'list_cards', 'create_lesson', 'create_lesson_with_practice', 'add_cards_with_practice', 'update_lesson', 'delete_lesson', 'add_cards', 'add_practice_questions', 'list_practice_questions', 'replace_practice_question', 'delete_practice_question', 'update_card', 'delete_card'];
+  const expected = ['list_lessons', 'list_cards', 'create_lesson', 'create_lesson_with_practice', 'add_cards_with_practice', 'update_lesson', 'delete_lessons', 'add_cards', 'add_practice_questions', 'list_practice_questions', 'replace_practice_question', 'delete_practice_question', 'update_card', 'delete_cards'];
   for (const name of expected) {
     assert(data.result.tools.some((entry: { name: string }) => entry.name === name), `missing tool: ${name}`);
   }
-  for (const name of ['delete_lesson', 'delete_card', 'delete_practice_question']) {
+  for (const name of ['delete_lessons', 'delete_cards', 'delete_practice_question']) {
     const tool = data.result.tools.find((entry: { name: string }) => entry.name === name);
     assert(tool?.annotations?.destructiveHint === true, `missing destructive annotation: ${name}`);
   }
@@ -248,62 +240,6 @@ Deno.test('turns away an example with a translation after it', async () => {
     const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
     assert(response.includes('cards_created'), `${example}: ${response}`);
   }
-});
-
-const COVER_SVG = '<svg viewBox="0 0 10 10"><script>x()</script><circle cx="5" cy="5" r="4" fill="#c9b"/></svg>';
-Deno.test('saves an SVG cover into the owner’s own folder, and names it on the lesson', async () => {
-  const fake = backend();
-  const response = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId, svg: COVER_SVG }] });
-  assert(response.includes('covers_saved\\":1'), response);
-  const [file] = fake.stored;
-  assert(file && new RegExp(`^user-a/${lessonId}/[0-9a-f-]{36}\\.svg$`).test(file.path) && file.type === 'image/svg+xml', JSON.stringify(fake.stored));
-  assert(!new TextDecoder().decode(file.bytes).includes('script'), 'the SVG was stored uncleaned');
-  const saved = fake.writes.find((write) => write.table === 'lessons');
-  assert(saved?.cover_style === `v2:image:${file.path}`, JSON.stringify(fake.writes));
-});
-
-Deno.test('covers several lessons in one call, each saved or refused on its own', async () => {
-  const fake = backend();
-  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => String(input).startsWith('https://files.example.test/') ? new Response(png) : new Response('no', { status: 404 })) as typeof fetch;
-  try {
-    const response = await call(fake.client, 'set_lesson_covers', {
-      files: [{ download_url: 'https://files.example.test/cover-1', file_id: 'file_1', mime_type: 'image/png' }],
-      covers: [
-        { lesson_id: lessonId, file: 0 },
-        { lesson_id: '7d1c1c1e-1111-4222-8333-944444444444', svg: COVER_SVG },
-        { lesson_id: lessonId, image_url: 'http://169.254.169.254/latest' },
-        { lesson_id: lessonId, file: 3 },
-      ],
-    });
-    assert(response.includes('covers_saved\\":1'), response);
-    assert(response.includes('Lesson not found') && response.includes('public https') && response.includes('no file at position 3'), response);
-    assert(fake.stored.length === 1 && fake.stored[0].type === 'image/png' && fake.stored[0].path.endsWith('.png'), JSON.stringify(fake.stored));
-  } finally { globalThis.fetch = realFetch; }
-});
-
-Deno.test('a cover takes exactly one picture', async () => {
-  const fake = backend();
-  const both = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId, svg: COVER_SVG, image_url: 'https://cdn.example.com/a.png' }] });
-  const none = await call(fake.client, 'set_lesson_covers', { covers: [{ lesson_id: lessonId }] });
-  assert(both.includes('exactly one') && none.includes('exactly one') && fake.stored.length === 0, both + none);
-});
-
-Deno.test('asks ChatGPT for files in the shape it requires', async () => {
-  const fake = backend();
-  const handler = createMcpHandler(() => createMemqServer(fake.client, 'user-a'));
-  const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} }) }));
-  const raw = await response.text();
-  const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
-  const tool = data.result.tools.find((entry: { name: string }) => entry.name === 'set_lesson_covers');
-  assert(JSON.stringify(tool?._meta?.['openai/fileParams']) === '["files"]', JSON.stringify(tool?._meta));
-  assert(tool.inputSchema.properties.files.items.$ref === '#/$defs/OpenAIFile', JSON.stringify(tool.inputSchema.properties.files));
-  const file = tool.inputSchema.$defs?.OpenAIFile;
-  assert(file && ['download_url', 'file_id', 'mime_type', 'file_name'].every((key) => key in file.properties), JSON.stringify(tool.inputSchema.$defs));
-  assert(JSON.stringify([...file.required].sort()) === '["download_url","file_id"]', JSON.stringify(file.required));
-  // Only this tool takes files: no other carries the key.
-  assert(data.result.tools.filter((entry: { _meta?: Record<string, unknown> }) => entry._meta?.['openai/fileParams']).length === 1, 'another tool asks for files');
 });
 
 Deno.test('offers the app’s whole set of cover colours and symbols', async () => {

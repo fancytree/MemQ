@@ -148,6 +148,8 @@ Deno.test('a question update is shown for cards as they read now, and refused fo
   assert(!reply.failed && fake.untouched(), reply.text);
   const view = reply.view as { lesson: { name: string }; cards: Array<{ term: string; definition: string; questions: unknown[] }> };
   assert(view.cards.length === 1 && view.cards[0].term === 'French press' && view.cards[0].questions.length === 2, JSON.stringify(view));
+  // The view draws the lesson's cover as the app does.
+  assert('learning_mode' in view.lesson && 'cover_style' in view.lesson && 'cover_url' in view.lesson, JSON.stringify(view.lesson));
   const late = await call(fake.client, 'draft_question_update', { lesson_id: lesson, cards: [{ card_id: french, card_revision: before, questions: [choice, recall] }] });
   assert(late.failed && late.text.includes('changed'), late.text);
   const twice = await call(fake.client, 'draft_question_update', { lesson_id: lesson, cards: [{ card_id: french, card_revision: frenchNow, questions: [choice, recall] }, { card_id: french, card_revision: frenchNow, questions: [choice, recall] }] });
@@ -172,44 +174,32 @@ Deno.test('questions are replaced for a whole batch in one call', async () => {
   assert((await call(fake.client, 'replace_card_questions', { lesson_id: lesson, cards: [] })).failed, 'an empty replacement was accepted');
 });
 
-Deno.test('asking before a deletion names what would go and deletes nothing', async () => {
-  const fake = backend();
-  const whole = await call(fake.client, 'confirm_delete', { lesson_id: lesson });
-  assert(!whole.failed && (whole.view as { kind: string }).kind === 'lesson' && JSON.parse(whole.text).deleted === false, whole.text);
-  const one = await call(fake.client, 'confirm_delete', { lesson_id: lesson, card_id: moka });
-  const view = one.view as { kind: string; card: { term: string } };
-  assert(!one.failed && view.kind === 'card' && view.card.term === 'Moka pot', one.text);
-  assert((await call(fake.client, 'confirm_delete', { lesson_id: foreign })).failed, 'a foreign lesson was offered for deletion');
-  assert(fake.untouched(), 'asking deleted something');
-});
-
 type Listed = { name: string; annotations?: { readOnlyHint?: boolean }; _meta?: { ui?: { resourceUri?: string; visibility?: string[] } } };
 
 Deno.test('without views every tool is offered to the model and nothing points at a page', async () => {
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {})).result?.tools as Listed[];
-  assert(tools.length === 22, `expected 22 tools, saw ${tools.length}`);
+  assert(tools.length === 29, `expected 29 tools, saw ${tools.length}`);
   assert(tools.every((tool) => !tool._meta?.ui), 'a tool was tied to a view that does not exist');
 });
 
 Deno.test('with views, drafts carry their page and whatever writes is left to the view', async () => {
   const fake = backend();
-  const views: MemqViews = { 'card-drafts': '<!doctype html><title>drafts</title>', 'card-edit': '<!doctype html>', 'question-update': '<!doctype html>', 'delete-confirm': '<!doctype html>' };
+  const views: MemqViews = { 'card-drafts': '<!doctype html><title>drafts</title>', 'card-edit': '<!doctype html>', 'lesson-edits': '<!doctype html>', 'question-update': '<!doctype html>', 'delete-confirm': '<!doctype html>', 'card-moves': '<!doctype html>', 'card-edits': '<!doctype html>', 'lesson-list': '<!doctype html>', 'lesson-detail': '<!doctype html>' };
   const tools = (await send(fake.client, 'tools/list', {}, views)).result?.tools as Listed[];
   const by = new Map(tools.map((tool) => [tool.name, tool]));
   assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', views['card-drafts'] as string), 'the draft does not name its page');
   assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm', views['delete-confirm'] as string), 'the confirmation does not name its page');
-  // Every writer is left to a view, except those with no view of their own yet:
-  // editing a lesson's details, and its cover picture, which the host asks the
-  // person to approve.
-  const noViewYet = new Set(['update_lesson', 'set_lesson_covers']);
+  // Every writer is left to a view, except update_lesson: a lesson's deadline and
+  // kind have no view, and the host asks the person to approve it.
+  const noViewYet = new Set(['update_lesson', 'add_practice_questions', 'replace_practice_question', 'delete_practice_question']);
   for (const tool of tools) {
     const writes = tool.annotations?.readOnlyHint !== true;
     const forViewOnly = tool._meta?.ui?.visibility?.join() === 'app';
     assert((writes && !noViewYet.has(tool.name)) === forViewOnly, `${tool.name}: a tool that ${writes ? 'writes' : 'only reads'} is ${forViewOnly ? 'hidden from' : 'offered to'} the model`);
   }
   const listed = (await send(fake.client, 'resources/list', {}, views)).result?.resources as Array<{ uri: string; mimeType: string }>;
-  assert(listed.length === 4 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));
+  assert(listed.length === 9 && listed.every((resource) => resource.uri.startsWith('ui://memq/') && resource.mimeType === VIEW_MIME), JSON.stringify(listed));
   const page = (await send(fake.client, 'resources/read', { uri: viewUri('card-drafts', views['card-drafts'] as string) }, views)).result?.contents as Array<{ text: string; mimeType: string; _meta?: { ui?: { prefersBorder?: boolean } } }>;
   assert(page[0].mimeType === VIEW_MIME && page[0].text.includes('<title>drafts</title>'), JSON.stringify(page));
   assert(page[0]._meta?.ui?.prefersBorder === true, 'the page asks the host for no frame');
@@ -241,7 +231,7 @@ Deno.test('one view at a time: only the tools that save from a supplied view lea
   for (const name of ['create_lesson_with_practice', 'add_cards_with_practice', 'create_lesson', 'add_cards']) {
     assert(by.get(name)?._meta?.ui?.visibility?.join() === 'app', `${name} is still offered to the model beside the drafts view`);
   }
-  for (const name of ['delete_lesson', 'update_card_with_practice', 'replace_card_questions', 'update_lesson']) {
+  for (const name of ['delete_lessons', 'delete_cards', 'update_card_with_practice', 'replace_card_questions', 'update_lesson']) {
     assert(!by.get(name)?._meta?.ui?.visibility, `${name} was taken from the model before its view exists`);
   }
 });
@@ -273,4 +263,24 @@ Deno.test('the drafts page served is the one in views/, and ready for a host', a
   const fake = backend();
   const tools = (await send(fake.client, 'tools/list', {}, memqViews)).result?.tools as Listed[];
   assert(tools.find((tool) => tool.name === 'draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', memqViews['card-drafts']), 'the built views were not offered');
+});
+
+Deno.test('every page served is self-contained, includes its shared parts, and writes no markup of its own', () => {
+  for (const [name, page] of Object.entries(memqViews)) {
+    assert(!/@include /.test(page), `${name}: a shared part was not set in (run node scripts/build-mcp-views.mjs)`);
+    assert(!/<(script|link|img|iframe)[^>]+(src|href)=["']?(https?:)?\/\//i.test(page), `${name}: the page loads something from elsewhere`);
+    const markup = page.match(/[^\n]*innerHTML[^\n]*/g) ?? [];
+    assert(markup.length === 1 && /key === 'svg'\) node\.innerHTML = value;/.test(markup[0]), `${name}: the page writes markup outside its fixed drawings: ${markup.join(' | ')}`);
+    assert(!/insertAdjacentHTML|outerHTML|document\.write/.test(page), `${name}: the page writes markup another way`);
+  }
+});
+
+Deno.test('with the card-edit view, saving an edit leaves the model and the draft names its page', async () => {
+  const fake = backend();
+  const tools = (await send(fake.client, 'tools/list', {}, memqViews)).result?.tools as Listed[];
+  const by = new Map(tools.map((tool) => [tool.name, tool]));
+  assert(by.get('draft_card_edit')?._meta?.ui?.resourceUri === viewUri('card-edit', memqViews['card-edit']), 'the edit draft does not name its page');
+  for (const name of ['update_card', 'update_card_with_practice']) {
+    assert(by.get(name)?._meta?.ui?.visibility?.join() === 'app', `${name} is still offered to the model`);
+  }
 });

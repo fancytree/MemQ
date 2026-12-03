@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete</title>
+<!--
+  Lessons or cards the person asked to delete, put in front of them by the AI
+  (confirm_delete) and deleted by them (delete_lessons, delete_cards). Each is a
+  tile to tick, as in the other views: all ticked, so the button deletes what was
+  asked for, and unticking one keeps it. One thing alone has no box to tick.
+
+  A lesson shows its cover and how many cards go with it. Cards show under the
+  lesson they are in.
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+.group { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; margin-top: 4px; color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.group:first-child { margin-top: 0; }
+.group span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.pick.off .count { color: var(--color-text-tertiary); }
+.pick.only { cursor: default; }
+.footer .note { margin-top: 12px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+  // @include lesson-cover.js
+
+  // ---- State ---------------------------------------------------------------------
+  const IN_CHAT = 6;
+  const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--memq-tick-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7.5"/></svg>';
+  const state = {
+    phase: 'loading',   // loading | ready | failed | cancelled | gone
+    kind: 'lessons',    // lessons | cards
+    items: [],          // still to delete: lessons, or cards
+    lessons: new Map(), // for cards: the lessons they are in, by id
+    ticked: new Set(),
+    expanded: false,
+    wantedFull: false,
+    deleting: false,
+    error: '',
+    deleted: [],        // what was deleted from here
+  };
+  const one = () => state.kind === 'lessons' ? 'lesson' : 'card';
+  const many = () => state.kind === 'lessons' ? 'lessons' : 'cards';
+  const label = (item) => state.kind === 'lessons' ? item.name : item.term;
+  const lessonCover = (lesson, size) => lessonArt({ id: lesson.id, mode: lesson.learning_mode, style: lesson.cover_style, picture: lesson.cover_url }, size);
+
+  function onResult(result) {
+    const data = result && result.structuredContent;
+    const items = data && (data.kind === 'lessons' ? data.lessons : data.kind === 'cards' ? data.cards : null);
+    if (!Array.isArray(items) || !items.length) { state.phase = 'failed'; redraw(); return; }
+    state.kind = data.kind;
+    state.items = items;
+    state.lessons = new Map((data.kind === 'cards' && Array.isArray(data.lessons) ? data.lessons : []).map((lesson) => [lesson.id, lesson]));
+    state.ticked = new Set(items.map((item) => item.id));
+    state.phase = 'ready';
+    redraw();
+    if (!state.wantedFull) stayInChat(redraw);
+    void recheck();
+  }
+
+  /** Every page of a list, or null if it runs past what is worth reading. */
+  async function readAll(name, args, key) {
+    const found = [];
+    let offset = 0;
+    for (let page = 0; page < 10; page++) {
+      const answer = await callTool(name, { ...args, limit: 100, offset });
+      found.push(...(answer[key] || []));
+      if (answer.next_offset == null) return found;
+      offset = answer.next_offset;
+    }
+    return null;
+  }
+
+  /** The page can be drawn again later: what is already gone is taken off the
+   *  list, so nothing is offered to delete twice. Only what is surely gone. */
+  async function recheck() {
+    const gone = new Set();
+    try {
+      if (state.kind === 'lessons') {
+        const lessons = await readAll('list_lessons', {}, 'lessons');
+        if (lessons) {
+          const here = new Set(lessons.map((lesson) => lesson.id));
+          for (const item of state.items) if (!here.has(item.id)) gone.add(item.id);
+        }
+      } else {
+        for (const lessonId of new Set(state.items.map((item) => item.lesson_id))) {
+          let cards = null;
+          try { cards = await readAll('list_cards', { lesson_id: lessonId }, 'cards'); }
+          catch { const lessons = await readAll('list_lessons', {}, 'lessons'); if (lessons && !lessons.some((lesson) => lesson.id === lessonId)) cards = []; }
+          if (!cards) continue;
+          const here = new Set(cards.map((item) => item.id));
+          for (const item of state.items) if (item.lesson_id === lessonId && !here.has(item.id)) gone.add(item.id);
+        }
+      }
+    } catch { /* What the confirmation said stands. */ }
+    if (!gone.size || state.deleting) return;
+    state.items = state.items.filter((item) => !gone.has(item.id));
+    for (const id of gone) state.ticked.delete(id);
+    if (!state.items.length && !state.deleted.length) state.phase = 'gone';
+    redraw();
+  }
+
+  // ---- Deleting ------------------------------------------------------------------
+  async function remove() {
+    const chosen = state.items.filter((item) => state.ticked.has(item.id));
+    if (!chosen.length || state.deleting) return;
+    state.deleting = true;
+    state.error = '';
+    redraw();
+    let answer = null;
+    try {
+      const ids = chosen.map((item) => item.id);
+      answer = state.kind === 'lessons'
+        ? await callTool('delete_lessons', { lesson_ids: ids, confirm: true })
+        : await callTool('delete_cards', { card_ids: ids, confirm: true });
+    } catch { /* Below, as nothing deleted. */ }
+    state.deleting = false;
+    if (!answer) {
+      state.error = `Couldn’t delete ${chosen.length === 1 ? 'it' : 'them'}. Try again.`;
+      redraw();
+      // A failed answer may still have landed.
+      void recheck();
+      return;
+    }
+    // Deleted now, or already gone: either way, gone.
+    const left = state.items.filter((item) => !chosen.includes(item)).length;
+    state.deleted.push(...chosen);
+    // Deleting is the answer: what was left unticked is kept.
+    state.items = [];
+    if (host.mode === 'fullscreen') await requestMode('inline');
+    redraw();
+    const names = chosen.map((item) => `"${label(item)}"`).join(', ');
+    tellModel(`The person deleted ${plural(chosen.length, `MemQ ${one()}`, `MemQ ${many()}`)}: ${names}.${left ? ` ${plural(left, `${one()} was`, `${many()} were`)} left unticked and kept.` : ''}`);
+  }
+
+  function toggleAll() {
+    const everything = state.items.every((item) => state.ticked.has(item.id));
+    state.ticked = everything ? new Set() : new Set(state.items.map((item) => item.id));
+    redraw();
+  }
+
+  async function openFull() {
+    state.wantedFull = true;
+    const offered = !Array.isArray(host.context.availableDisplayModes) || host.context.availableDisplayModes.includes('fullscreen');
+    if (offered && await requestMode('fullscreen') === 'fullscreen') { redraw(); return; }
+    state.expanded = true;
+    redraw();
+  }
+
+  // ---- Drawing -------------------------------------------------------------------
+  const app = document.getElementById('app');
+
+  function redraw() {
+    app.replaceChildren(
+      state.deleted.length && !state.items.length ? drawDeleted()
+      : state.phase === 'ready' ? drawPicker(host.mode === 'fullscreen' || state.expanded)
+      : state.phase === 'loading' ? drawLoading()
+      : drawNote());
+    reportSize();
+  }
+
+  function drawLoading() {
+    return h('section', { class: 'view', 'aria-busy': 'true' }, h('span', { class: 'sr' }, 'Getting ready'),
+      h('div', { class: 'skeleton' }), h('div', { class: 'skeleton short' }), h('div', { class: 'skeleton' }));
+  }
+
+  function drawNote() {
+    const text = state.phase === 'cancelled' ? 'Cancelled.' : state.phase === 'gone' ? 'Already deleted.' : 'Ask again to delete these.';
+    return h('section', { class: 'view' }, h('p', { class: 'note' }, text));
+  }
+
+  /** What a tile says: a lesson with its cover and its cards, or a card. */
+  function inside(item) {
+    if (state.kind === 'lessons') {
+      return [lessonCover(item, 56), h('span', { class: 'text' },
+        h('span', { class: 'name' }, item.name),
+        h('span', { class: 'count' }, item.cards ? plural(item.cards, 'card', 'cards') : 'No cards'))];
+    }
+    return [h('span', { class: 'text' },
+      h('span', { class: 'name' }, item.term),
+      item.definition && h('span', { class: 'about' }, item.definition))];
+  }
+
+  function tile(item, alone) {
+    if (alone) return h('div', { class: 'pick only' }, ...inside(item));
+    const on = state.ticked.has(item.id);
+    const node = h('label', { class: on ? 'pick' : 'pick off' },
+      h('input', {
+        type: 'checkbox', checked: on,
+        onchange: (event) => {
+          if (event.target.checked) state.ticked.add(item.id); else state.ticked.delete(item.id);
+          // In place: redrawing would take the focus off the box just pressed.
+          node.className = event.target.checked ? 'pick' : 'pick off';
+          refresh();
+        },
+      }),
+      h('span', { class: 'box', svg: TICK }),
+      ...inside(item));
+    return node;
+  }
+
+  /** Cards sit under the lesson they are in. */
+  function tiles(items, alone) {
+    if (state.kind === 'lessons') return items.map((item) => tile(item, alone));
+    const out = [];
+    let at = null;
+    for (const item of items) {
+      if (item.lesson_id !== at) {
+        at = item.lesson_id;
+        const lesson = state.lessons.get(at);
+        if (lesson) out.push(h('div', { class: 'group' }, lessonCover(lesson, 24), h('span', null, lesson.name)));
+      }
+      out.push(tile(item, alone));
+    }
+    return out;
+  }
+
+  /** The app's own words (the lesson settings' delete dialog). */
+  function warning(alone) {
+    if (state.kind === 'lessons') return alone ? 'This lesson and its cards will be permanently deleted.' : 'These lessons and their cards will be permanently deleted.';
+    return alone ? 'This card will be permanently deleted.' : 'These cards will be permanently deleted.';
+  }
+
+  function deleteButton() {
+    const n = state.items.filter((item) => state.ticked.has(item.id)).length;
+    const alone = state.items.length === 1;
+    return h('button', { class: 'btn btn-danger', type: 'button', id: 'delete', disabled: !n || state.deleting, onclick: remove },
+      state.deleting ? 'Deleting…' : !n ? 'Nothing ticked' : alone ? `Delete ${one()}` : `Delete ${plural(n, one(), many())}`);
+  }
+
+  /** What changes as boxes are ticked: the count on the button, and select all. */
+  function refresh() {
+    const button = document.getElementById('delete');
+    if (button) button.replaceWith(deleteButton());
+    const all = document.getElementById('all');
+    if (all) all.textContent = state.items.every((item) => state.ticked.has(item.id)) ? 'Clear all' : 'Select all';
+  }
+
+  function drawPicker(full) {
+    const items = state.items;
+    const alone = items.length === 1;
+    const more = !full && items.length > IN_CHAT;
+    return h('section', { class: full ? 'view full' : 'view' },
+      full && items.length > 1 && h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll },
+        items.every((item) => state.ticked.has(item.id)) ? 'Clear all' : 'Select all')),
+      h('div', { class: full ? 'list grid' : 'grid' }, ...tiles(more ? items.slice(0, IN_CHAT) : items, alone)),
+      h('div', { class: 'footer' },
+        h('p', { class: 'note' }, warning(alone)),
+        state.error && h('p', { class: 'error', role: 'alert' }, state.error),
+        h('div', { class: 'actions' },
+          more && h('button', { class: 'btn btn-secondary', type: 'button', onclick: openFull }, `See all ${items.length}`),
+          deleteButton())));
+  }
+
+  function drawDeleted() {
+    const deleted = state.deleted;
+    return h('section', { class: 'view' },
+      h('p', { class: 'lead' }, deleted.length === 1 ? [h('b', null, label(deleted[0])), ' deleted.'] : `${plural(deleted.length, one(), many())} deleted.`));
+  }
+
+  startView({ onResult, onCancelled: () => { if (state.phase === 'loading') { state.phase = 'cancelled'; redraw(); } }, redraw });
+})();
+</script>
+</body>
+</html>

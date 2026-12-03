@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New questions</title>
+<!--
+  Cards whose practice questions no longer match them (changed in the app since
+  the questions were written, or never given any), with new questions the AI wrote
+  (draft_question_update), saved by the person (replace_card_questions).
+
+  The app never shows its questions, so neither does this: it names the cards and
+  has one button. They are saved together, all or nothing, as the tool does.
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+.pick { cursor: default; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+  // @include lesson-cover.js
+
+  // ---- State ---------------------------------------------------------------------
+  const IN_CHAT = 6;
+  const state = {
+    phase: 'loading',   // loading | ready | failed | cancelled | current | changed
+    lesson: null,
+    cards: [],          // still to save
+    expanded: false,
+    wantedFull: false,
+    saving: false,
+    error: '',
+    notice: '',         // cards that changed since the questions were written
+    saved: [],          // cards whose questions were saved from here
+  };
+  const lessonCover = (lesson, size) => lessonArt({ id: lesson.id, mode: lesson.learning_mode, style: lesson.cover_style, picture: lesson.cover_url }, size);
+
+  function onResult(result) {
+    const data = result && result.structuredContent;
+    if (!data || !Array.isArray(data.cards) || !data.lesson) { state.phase = 'failed'; redraw(); return; }
+    state.lesson = data.lesson;
+    if (!data.cards.length) { state.phase = 'current'; redraw(); return; }
+    state.cards = data.cards;
+    state.phase = 'ready';
+    redraw();
+    if (!state.wantedFull) stayInChat(redraw);
+    void recheck();
+  }
+
+  /** Compares the cards with what still needs questions. A card that needs none
+   *  now was saved since; one whose wording changed again cannot take these
+   *  questions, and leaves the list with a word to ask again. */
+  async function recheck() {
+    let needing;
+    try { needing = await callTool('list_cards_needing_questions', { lesson_id: state.lesson.id }); }
+    catch { return; /* What the draft said stands. */ }
+    if (state.saving || !needing || !Array.isArray(needing.cards)) return;
+    const now = new Map(needing.cards.map((card) => [card.id, card.content_revision]));
+    const done = state.cards.filter((card) => !now.has(card.card_id));
+    const changed = state.cards.filter((card) => now.has(card.card_id) && now.get(card.card_id) !== card.card_revision);
+    // Only a full reading can say a card is done: the rest were not looked at.
+    const sure = needing.note ? [] : done;
+    if (!sure.length && !changed.length) return;
+    state.cards = state.cards.filter((card) => !sure.includes(card) && !changed.includes(card));
+    if (changed.length) {
+      state.notice = noticeFor(changed);
+      tellModel(`${changed.map((card) => `"${card.term}"`).join(', ')} changed in MemQ after these questions were written, so ${changed.length === 1 ? 'its questions were' : 'their questions were'} not saved. Read ${changed.length === 1 ? 'it' : 'them'} again with list_cards_needing_questions before writing new ones.`);
+    }
+    if (!state.cards.length && !state.saved.length) state.phase = changed.length ? 'changed' : 'current';
+    state.error = '';
+    redraw();
+  }
+  const noticeFor = (cards) => `${cards.map((card) => card.term).join(', ')} changed since ${cards.length === 1 ? 'its questions were' : 'their questions were'} written. Ask again for new ones.`;
+
+  // ---- Saving -------------------------------------------------------------------
+  async function save() {
+    if (!state.cards.length || state.saving) return;
+    const chosen = state.cards;
+    state.saving = true;
+    state.error = '';
+    redraw();
+    let answer = null;
+    try {
+      answer = await callTool('replace_card_questions', {
+        lesson_id: state.lesson.id,
+        cards: chosen.map((card) => ({ card_id: card.card_id, card_revision: card.card_revision, questions: card.questions })),
+      });
+    } catch { /* Below, as nothing saved. */ }
+    state.saving = false;
+    if (!answer) {
+      // All or nothing: none of them saved, unless the answer was lost on the way.
+      state.error = 'Couldn’t save the questions. Try again.';
+      redraw();
+      await recheck();
+      return;
+    }
+    state.saved.push(...chosen);
+    state.cards = [];
+    if (host.mode === 'fullscreen') await requestMode('inline');
+    redraw();
+    tellModel(`The person saved new questions for ${plural(chosen.length, 'MemQ card', 'MemQ cards')} in "${state.lesson.name}": ${chosen.map((card) => `"${card.term}"`).join(', ')}.`);
+  }
+
+  async function openFull() {
+    state.wantedFull = true;
+    const offered = !Array.isArray(host.context.availableDisplayModes) || host.context.availableDisplayModes.includes('fullscreen');
+    if (offered && await requestMode('fullscreen') === 'fullscreen') { redraw(); return; }
+    state.expanded = true;
+    redraw();
+  }
+
+  // ---- Drawing -------------------------------------------------------------------
+  const app = document.getElementById('app');
+
+  function redraw() {
+    app.replaceChildren(
+      state.saved.length && !state.cards.length ? drawSaved()
+      : state.phase === 'ready' ? drawList(host.mode === 'fullscreen' || state.expanded)
+      : state.phase === 'loading' ? drawLoading()
+      : drawNote());
+    reportSize();
+  }
+
+  function drawLoading() {
+    return h('section', { class: 'view', 'aria-busy': 'true' }, h('span', { class: 'sr' }, 'Getting the cards ready'),
+      h('div', { class: 'skeleton' }), h('div', { class: 'skeleton short' }), h('div', { class: 'skeleton' }));
+  }
+
+  function drawNote() {
+    const text = state.phase === 'cancelled' ? 'Cancelled.'
+      : state.phase === 'current' ? 'Every card’s questions are up to date.'
+      : state.phase === 'changed' ? state.notice
+      : 'Ask again to update these questions.';
+    return h('section', { class: 'view' }, h('p', { class: 'note' }, text));
+  }
+
+  const tile = (card) => h('div', { class: 'pick' }, h('span', { class: 'text' },
+    h('span', { class: 'name' }, card.term),
+    card.definition && h('span', { class: 'about' }, card.definition)));
+
+  function drawList(full) {
+    const cards = state.cards;
+    const more = !full && cards.length > IN_CHAT;
+    return h('section', { class: full ? 'view full' : 'view' },
+      h('div', { class: 'head' }, lessonCover(state.lesson, 44),
+        h('p', { class: 'lead' }, cards.length === 1 ? h('b', null, cards[0].term) : plural(cards.length, 'card', 'cards'),
+          ' in ', h('b', null, state.lesson.name), cards.length === 1 ? ' gets new questions.' : ' get new questions.')),
+      h('div', { class: full ? 'list grid' : 'grid' }, ...(more ? cards.slice(0, IN_CHAT) : cards).map(tile)),
+      h('div', { class: 'footer' },
+        state.notice && h('p', { class: 'note' }, state.notice),
+        state.error && h('p', { class: 'error', role: 'alert' }, state.error),
+        h('div', { class: 'actions' },
+          more && h('button', { class: 'btn btn-secondary', type: 'button', onclick: openFull }, `See all ${cards.length}`),
+          h('button', { class: 'btn btn-primary', type: 'button', disabled: state.saving, onclick: save },
+            state.saving ? 'Saving…' : 'Save questions'))));
+  }
+
+  function drawSaved() {
+    const saved = state.saved;
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' }, lessonCover(state.lesson, 44),
+        h('p', { class: 'lead' }, 'New questions saved for ', saved.length === 1 ? h('b', null, saved[0].term) : plural(saved.length, 'card', 'cards'),
+          ' in ', h('b', null, state.lesson.name), '.')),
+      state.notice && h('p', { class: 'note', style: 'margin-top:8px' }, state.notice));
+  }
+
+  startView({ onResult, onCancelled: () => { if (state.phase === 'loading') { state.phase = 'cancelled'; redraw(); } }, redraw });
+})();
+</script>
+</body>
+</html>

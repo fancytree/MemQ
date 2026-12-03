@@ -191,7 +191,7 @@ accent=mcp('create_lesson_with_practice',{'name':'NFC boundary','cards':[{**bund
 accent_card=accent['cards'][0]['id']
 accent_rows=mcp('list_practice_questions',{'lesson_id':accent['id'],'card_id':accent_card})['questions']
 assert any(q['correct_answer']==normalized and normalized in q['options'] for q in accent_rows if q['question_type']=='mcq')
-assert mcp('delete_lesson',{'lesson_id':accent['id'],'confirm':True})['deleted_lesson']['id']==accent['id']
+assert mcp('delete_lessons',{'lesson_ids':[accent['id']],'confirm':True})['deleted'][0]['id']==accent['id']
 chinese_choice={'question_type':'mcq','question_text':'光合作用是什么？','options':['植物利用光能制造养分','细胞分裂的过程','水分蒸发的现象','岩石形成的过程','动物消化食物'],'correct_answer':'植物利用光能制造养分'}
 chinese_recall={'question_type':'fill_blank','question_text':'解释光合作用。','correct_answer':'植物利用光能制造养分'}
 chinese_bundle={'term':'光合作用','definition':'植物利用光能制造养分','questions':[chinese_choice,chinese_recall]}
@@ -234,7 +234,7 @@ try:
 except RuntimeError as e:
  assert 'MCP call failed' in str(e),str(e)
 assert next(q for q in mcp('list_practice_questions',{'lesson_id':chinese['id'],'card_id':chinese_card['id']})['questions'] if q['id']==chinese_mcq['id'])['options']==chinese_choice['options']
-assert mcp('delete_lesson',{'lesson_id':chinese['id'],'confirm':True})['deleted_lesson']['id']==chinese['id']
+assert mcp('delete_lessons',{'lesson_ids':[chinese['id']],'confirm':True})['deleted'][0]['id']==chinese['id']
 atomic=mcp('create_lesson_with_practice',{'name':'Atomic practice','cards':[bundle]})
 assert atomic['cards_created']==1 and atomic['questions_created']==2
 atomic_card=atomic['cards'][0]['id']
@@ -260,18 +260,18 @@ try:
 except RuntimeError as e:
  assert ': 400 ' in str(e),str(e)
 assert all(x['name']!='Failed atomic lesson' for x in mcp('list_lessons',{})['lessons']),'Failed transaction left a lesson'
-assert mcp('delete_lesson',{'lesson_id':atomic['id'],'confirm':True})['deleted_lesson']['id']==atomic['id']
+assert mcp('delete_lessons',{'lesson_ids':[atomic['id']],'confirm':True})['deleted'][0]['id']==atomic['id']
 lesson=mcp('create_lesson',{'name':'Broker local test','cards':[{'term':'Test','definition':'A local example'}]})
 assert lesson['cards_created']==1
 assert len(lesson['cards'])==1 and lesson['cards'][0]['term']=='Test' and lesson['cards'][0]['id']
 added=mcp('add_cards',{'lesson_id':lesson['id'],'cards':[{'term':'Extra','definition':'Another example'}]})
 assert added['cards_created']==1 and added['cards'][0]['term']=='Extra' and added['cards'][0]['id']
-assert mcp('delete_card',{'lesson_id':lesson['id'],'card_id':added['cards'][0]['id'],'confirm':True})['deleted_card']['id']==added['cards'][0]['id']
+assert mcp('delete_cards',{'card_ids':[added['cards'][0]['id']],'confirm':True})['deleted'][0]['id']==added['cards'][0]['id']
 language=mcp('create_lesson',{'name':'Language local test','learning_mode':'language','cards':[{'term':'ciao','definition':'hello','language_data':{'kind':'word','language_code':'it-IT','example':'Ciao amico'}}]})
 language_card=mcp('list_cards',{'lesson_id':language['id']})['cards'][0]
 updated=mcp('update_card',{'lesson_id':language['id'],'card_id':language_card['id'],'language_data':{'kind':'phrase','pronunciation':'chow'}})['card']
 assert updated['language_data']=={'kind':'phrase','language_code':'it-IT','example':'Ciao amico','pronunciation':'chow'},updated
-assert mcp('delete_lesson',{'lesson_id':language['id'],'confirm':True})['deleted_lesson']['id']==language['id']
+assert mcp('delete_lessons',{'lesson_ids':[language['id']],'confirm':True})['deleted'][0]['id']==language['id']
 assert any(x['id']==lesson['id'] for x in mcp('list_lessons',{})['lessons'])
 cards=mcp('list_cards',{'lesson_id':lesson['id']})['cards']
 assert len(cards)==1
@@ -340,7 +340,6 @@ assert foreign_cards==[], 'Other user read a private card through the database'
 for operation,args in [
  ('list_cards',{'lesson_id':lesson['id']}),
  ('update_lesson',{'lesson_id':lesson['id'],'name':'Not permitted'}),
- ('delete_card',{'lesson_id':lesson['id'],'card_id':card_id,'confirm':True}),
  ('add_practice_questions',{'lesson_id':lesson['id'],'questions':questions}),
  ('list_practice_questions',{'lesson_id':lesson['id'],'card_id':card_id}),
  ('replace_practice_question',{'lesson_id':lesson['id'],'question_id':mcq_id,'question':revised}),
@@ -351,6 +350,9 @@ for operation,args in [
   raise AssertionError('Cross-account operation unexpectedly succeeded: '+operation)
  except RuntimeError as e:
   assert 'MCP call failed' in str(e),str(e)
+# Another account's card is not found by a deletion, and stays.
+assert mcp('delete_cards',{'card_ids':[card_id],'confirm':True},other_tokens['access_token'])['not_found']==[card_id]
+assert mcp('delete_lessons',{'lesson_ids':[lesson['id']],'confirm':True},other_tokens['access_token'])['not_found']==[lesson['id']]
 assert mcp('update_lesson',{'lesson_id':lesson['id'],'name':'Updated broker lesson'})['lesson']['name']=='Updated broker lesson'
 changed_card=mcp('update_card',{'lesson_id':lesson['id'],'card_id':card_id,'definition':'Updated'})['card']
 assert changed_card['definition']=='Updated' and changed_card['content_revision']!=card_revision
@@ -385,8 +387,8 @@ if os.environ.get('MEMQ_BOUND_REFRESH_TEST') == '1':
  except RuntimeError as e:
   assert ': 503 ' in str(e),str(e)
 assert any(x['id']==lesson['id'] for x in mcp('list_lessons',{},renewed['access_token'])['lessons'])
-assert mcp('delete_card',{'lesson_id':lesson['id'],'card_id':card_id,'confirm':True},renewed['access_token'])['deleted_card']['id']==card_id
-assert mcp('delete_lesson',{'lesson_id':lesson['id'],'confirm':True},renewed['access_token'])['deleted_lesson']['id']==lesson['id']
+assert mcp('delete_cards',{'card_ids':[card_id],'confirm':True},renewed['access_token'])['deleted'][0]['id']==card_id
+assert mcp('delete_lessons',{'lesson_ids':[lesson['id']],'confirm':True},renewed['access_token'])['deleted'][0]['id']==lesson['id']
 request(broker+'/connections/'+first_grant,'DELETE',bearer=direct)
 remaining=obj(broker+'/connections',bearer=direct)['connections']
 assert len(remaining)==1 and remaining[0]['name']=='Same account second client',remaining
@@ -397,7 +399,7 @@ except RuntimeError as e:
  assert ': 401 ' in str(e),str(e)
 assert mcp('list_lessons',{},other_tokens['access_token'])['lessons']==[], 'Revocation affected another client'
 same_lesson=mcp('create_lesson',{'name':'Still connected','cards':[]},same_tokens['access_token'])
-assert mcp('delete_lesson',{'lesson_id':same_lesson['id'],'confirm':True},same_tokens['access_token'])['deleted_lesson']['id']==same_lesson['id']
+assert mcp('delete_lessons',{'lesson_ids':[same_lesson['id']],'confirm':True},same_tokens['access_token'])['deleted'][0]['id']==same_lesson['id']
 same_renewed=obj(broker+'/oauth/token','POST',{'grant_type':'refresh_token','client_id':same_client['client_id'],'refresh_token':same_tokens['refresh_token']},form=True)
 assert mcp('list_lessons',{},same_renewed['access_token'])['lessons']==[], 'Revocation broke the same user’s other connection'
 def concurrent_refresh():

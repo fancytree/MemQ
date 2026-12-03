@@ -10,11 +10,13 @@ const forWorker = (text) => text
   .replaceAll('npm:zod@^4.3.6', 'zod')
   .replaceAll("'../_shared/memqTools.ts'", "'./memqTools.js'")
   .replaceAll("'../_shared/memqViews.ts'", "'./memqViews.js'")
-  .replaceAll("'./coverImage.ts'", "'./coverImage.js'");
+  .replaceAll("'./coverImage.ts'", "'./coverImage.js'")
+  .replaceAll("'./cardExplanation.ts'", "'./cardExplanation.js'");
 
 const copies = [
   { source: 'supabase/functions/mcp/tools.ts', target: 'tools.ts', what: 'MCP tools', transform: (text, source) => banner(source) + forWorker(text) },
   { source: 'supabase/functions/_shared/memqTools.ts', target: 'memqTools.ts', what: 'MemQ tool surface', transform: (text, source) => banner(source) + forWorker(text) },
+  { source: 'supabase/functions/_shared/cardExplanation.ts', target: 'cardExplanation.ts', what: 'Card explanation rule', transform: (text, source) => banner(source) + forWorker(text) },
   { source: 'supabase/functions/_shared/coverImage.ts', target: 'coverImage.ts', what: 'Cover pictures', transform: (text, source) => banner(source) + forWorker(text) },
   { source: 'supabase/functions/_shared/directSession.ts', target: 'directSession.ts', what: 'Direct-session checks', transform: (text) => text },
   { source: 'supabase/functions/_shared/memqViews.ts', target: 'memqViews.ts', what: 'MCP views', transform: (text) => text },

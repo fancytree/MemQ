@@ -152,7 +152,7 @@ const apiHandler = {
     const client = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, { global: { headers: { Authorization: `Bearer ${session.accessToken}` } }, auth: { autoRefreshToken: false, persistSession: false } });
     const { data: { user }, error } = await client.auth.getUser();
     if (error || !user || user.id !== session.userId) return new Response('Unauthorized', { status: 401 });
-    return createMcpHandler(() => createMemqServer(client, user.id, memqViews)).fetch(req);
+    return createMcpHandler(() => createMemqServer(client, user.id, memqViews, { pictureOrigin: env.SUPABASE_URL })).fetch(req);
   },
 };
 

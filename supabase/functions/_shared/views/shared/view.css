@@ -1,0 +1,110 @@
+/*
+  What every MemQ view shares, set into each page by scripts/build-mcp-views.mjs.
+
+  The host gives the page its type, surfaces and lines through style variables,
+  and the page uses those for everything structural, so it sits in Claude like
+  Claude and in ChatGPT like ChatGPT. MemQ's own colour is kept to the purple
+  action, the lesson cover, the lime tick and the red of a
+  deletion. The values below the host's names are only what is drawn when a host
+  sends none. (card-drafts.html still carries its own copy of these.)
+*/
+:root {
+  color-scheme: light;
+  --color-background-primary: #ffffff;
+  --color-background-secondary: #f5f4f0;
+  --color-text-primary: #1f1e1d;
+  --color-text-secondary: #5e5d59;
+  --color-text-tertiary: #6f6e69;
+  --color-text-danger: #b52f2f;
+  --color-border-primary: #c9c8c2;
+  --color-border-secondary: #e3e2de;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-weight-semibold: 600;
+  --font-text-sm-size: 13px;
+  --font-text-sm-line-height: 19px;
+  --font-text-md-size: 15px;
+  --font-text-md-line-height: 21px;
+  --font-heading-sm-size: 16px;
+  --font-heading-sm-line-height: 22px;
+  --memq-action: #6c3cbc;
+  --memq-action-ink: #6c3cbc;
+  --memq-cover-ink: #4b2c78;
+  --memq-tick: #f4fab1;
+  --memq-tick-ink: #301a50;
+  --memq-danger: #b52f2f;
+  --safe-bottom: 0px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-background-primary: #2b2a28;
+  --color-background-secondary: #242321;
+  --color-text-primary: #f3f2ee;
+  --color-text-secondary: #b5b3ac;
+  --color-text-tertiary: #9a988f;
+  --color-text-danger: #f09595;
+  --color-border-primary: #55534e;
+  --color-border-secondary: #3d3c39;
+  /* The brand purple is too dark to read as text on a dark ground. */
+  --memq-action-ink: #c59af0;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-text-md-size);
+  line-height: var(--font-text-md-line-height);
+  -webkit-font-smoothing: antialiased;
+}
+p { margin: 0; }
+b { font-weight: var(--font-weight-semibold); }
+.view { padding: 16px; container-type: inline-size; }
+.head { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.cover {
+  width: 44px; height: 44px; flex: none; border-radius: 12px; overflow: hidden;
+  color: var(--memq-cover-ink); display: flex; align-items: center; justify-content: center;
+}
+.lead { overflow-wrap: anywhere; }
+.note { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+/* Every button is the same pill at the same height; only its colour differs. */
+.btn {
+  flex: 1; min-height: 44px; padding: 0 16px; border-radius: 999px;
+  font: inherit; font-weight: var(--font-weight-semibold); cursor: pointer;
+}
+/* Flat: a view sits in the conversation as a card, and a button on a card has
+   no lip of its own. Pressing dims it instead of pushing it down. */
+.btn-primary { background: var(--memq-action); color: #ffffff; border: 0; }
+.btn-danger { background: var(--memq-danger); color: #ffffff; border: 0; }
+.btn-primary:active:not(:disabled), .btn-danger:active:not(:disabled) { opacity: 0.85; }
+.btn-secondary { background: var(--color-background-primary); color: var(--color-text-primary); border: 1px solid var(--color-border-primary); font-weight: inherit; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+/* Across a wide card a full-width bar is a slab: there the actions sit at the
+   right, sized to their words. A phone keeps them full width, under the thumb. */
+@container (min-width: 520px) {
+  .actions { justify-content: flex-end; }
+  .actions .btn { flex: none; width: auto; min-width: 180px; }
+}
+.btn:focus-visible { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
+/* The app's fields: a label over a tinted well, the purple ring while typing. */
+.field-label { display: block; font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); font-weight: var(--font-weight-semibold); margin: 12px 0 6px; }
+.well {
+  display: block; width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--color-border-primary); background: var(--color-background-secondary);
+  color: var(--color-text-primary); font: inherit; font-size: 16px; line-height: 22px; resize: none;
+}
+input.well { padding-top: 0; padding-bottom: 0; }
+.well:focus { outline: none; border: 1.5px solid var(--memq-action-ink); }
+.well::placeholder { color: var(--color-text-tertiary); }
+.error { color: var(--color-text-danger); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); margin-top: 8px; }
+.skeleton { height: 12px; border-radius: 6px; background: var(--color-background-secondary); margin: 14px 0; }
+.skeleton.short { width: 60%; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* A lesson cover, as the app draws one. */
+.art {
+  flex: none; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  color: var(--memq-cover-ink);
+}
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.art .letters { font-weight: var(--font-weight-semibold); white-space: nowrap; }

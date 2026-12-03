@@ -63,7 +63,7 @@ test('unexpected database exceptions are not exposed to MCP clients', async () =
     ['list_cards', { lesson_id: id }],
     ['update_lesson', { lesson_id: id, name: 'Example' }],
     ['update_card', { lesson_id: id, card_id: id, term: 'Example' }],
-    ['delete_card', { lesson_id: id, card_id: id, confirm: true }],
+    ['delete_cards', { card_ids: [id], confirm: true }],
   ]) {
     const response = await handler.fetch(new Request('https://example.test/mcp', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
@@ -83,7 +83,12 @@ test('edit and delete response errors advise inspecting data before retrying', a
       let write = false;
       const query = {
         select() { return query; }, eq() { return query; },
-        update() { write = true; return query; }, delete() { write = true; return query; },
+        update() { write = true; return query; }, delete() { write = true; return query; }, in() { return query; },
+        // Awaited as a list: the cards read before deleting, then the deletion.
+        then(resolve) {
+          if (write) return resolve({ data: null, error: { message: 'synthetic internal detail' } });
+          return resolve({ data: [{ id, term: 'Example', definition: 'Example', lessons: { id, user_id: 'owner', name: 'Example', learning_mode: 'knowledge', cover_style: null } }], error: null });
+        },
         async maybeSingle() {
           if (write) return { data: null, error: { message: 'synthetic internal detail' } };
           return { data: table === 'terms' ? { id, content_revision: id } : { id, learning_mode: 'knowledge' }, error: null };
@@ -96,9 +101,9 @@ test('edit and delete response errors advise inspecting data before retrying', a
   const question = { card_id: id, card_revision: id, question_type: 'fill_blank', question_text: 'Explain', correct_answer: 'Example' };
   for (const [name, args] of [
     ['update_lesson', { lesson_id: id, name: 'Example' }],
-    ['delete_lesson', { lesson_id: id, confirm: true }],
+    ['delete_lessons', { lesson_ids: [id], confirm: true }],
     ['update_card', { lesson_id: id, card_id: id, term: 'Example' }],
-    ['delete_card', { lesson_id: id, card_id: id, confirm: true }],
+    ['delete_cards', { card_ids: [id], confirm: true }],
     ['replace_practice_question', { lesson_id: id, question_id: id, question }],
     ['delete_practice_question', { lesson_id: id, card_id: id, question_id: id, confirm: true }],
   ]) {

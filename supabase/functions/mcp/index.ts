@@ -11,7 +11,7 @@ const handler = pipeline(
   async (req, { supabase }) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return new Response('Unauthorized', { status: 401 });
-    const mcpHandler = createMcpHandler(() => createMemqServer(supabase, user.id, memqViews));
+    const mcpHandler = createMcpHandler(() => createMemqServer(supabase, user.id, memqViews, { pictureOrigin: Deno.env.get('SUPABASE_URL') }));
     return mcpHandler.fetch(req);
   },
 );

@@ -50,7 +50,19 @@ const result = (value: unknown) => value instanceof Shown
  * away the other flows before their own views exist. It is a request to the host,
  * not something this server can enforce: a call arrives the same whoever started it.
  */
-export function createMemqServer(supabase: SupabaseClient, userId: string, views: MemqViews = {}) {
+/** Where the pages may load pictures from: the origin of the person's private
+ *  cover pictures, which a view shows through short-lived signed links. */
+export type MemqViewOptions = { pictureOrigin?: string };
+const pageMeta = (options: MemqViewOptions) => {
+  const domains = options.pictureOrigin ? [new URL(options.pictureOrigin).origin] : [];
+  // MCP Apps names it under ui; ChatGPT reads its own key as well.
+  return {
+    ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: domains } },
+    'openai/widgetCSP': { connect_domains: [], resource_domains: domains },
+  };
+};
+
+export function createMemqServer(supabase: SupabaseClient, userId: string, views: MemqViews = {}, options: MemqViewOptions = {}) {
   // The icon is how a host shows MemQ in its list of connections rather than a
   // letter in a square. Embedded, because a host may not fetch one from a URL.
   const server = new McpServer({
@@ -60,7 +72,7 @@ export function createMemqServer(supabase: SupabaseClient, userId: string, views
   for (const name of Object.keys(views) as MemqViewName[]) {
     const html = views[name] as string;
     // The host draws the frame, so the page draws none of its own.
-    const read = async (uri: URL) => ({ contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html, _meta: { ui: { prefersBorder: true } } }] });
+    const read = async (uri: URL) => ({ contents: [{ uri: uri.href, mimeType: VIEW_MIME, text: html, _meta: pageMeta(options) }] });
     // Listed under its current address only. But any version of the address is
     // read as today's page, and so is the address from before addresses carried
     // a version: a host still holding an older tool list gets the page as it is
