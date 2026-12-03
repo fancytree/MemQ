@@ -4,9 +4,10 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createMemqServer } from '../dist/tools.js';
 import { displayLength, LIMITS, questionFor } from '../../lib/practiceRound.ts';
 import { chooseSavedQuestion, isCurrentPracticeQuestion } from '../../lib/practiceQuestions.ts';
+import { proAccount } from './fixtures/pro-account.mjs';
 
 const id = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
-const client = { async rpc(_name, args) { return { data: args, error: null }; } };
+const client = proAccount({ async rpc(_name, args) { return { data: args, error: null }; } });
 const handler = createMcpHandler(() => createMemqServer(client, 'owner'));
 async function call(name, args) {
   const response = await handler.fetch(new Request('https://example.test/mcp', {
@@ -152,7 +153,7 @@ test('question freshness uses the revision fetched with the question, not an ear
       return query;
     },
   };
-  const localHandler = createMcpHandler(() => createMemqServer(fake, 'owner'));
+  const localHandler = createMcpHandler(() => createMemqServer(proAccount(fake), 'owner'));
   const response = await localHandler.fetch(new Request('https://example.test/mcp', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_practice_questions', arguments: { lesson_id: id, card_id: id } } }),

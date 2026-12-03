@@ -1,6 +1,7 @@
 import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer, type MemqViews } from './tools.ts';
+import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
 // An in-memory MemQ for the tests of deleting and moving: lessons, their cards,
 // and the cover pictures in storage, read and written as the tools do.
@@ -22,7 +23,7 @@ type Card = { id: string; lesson_id: string; term: string; definition: string; e
 /** user-a has two lessons, one with a picture cover, and three cards; someone
  *  else has a lesson with a card. Deleting a lesson deletes its cards, as the
  *  database does. */
-export function backend() {
+export function backend(saves: Allowance = allowance()) {
   const lessons: Lesson[] = [
     { id: coffee, user_id: 'user-a', name: 'Coffee brewing methods', learning_mode: 'knowledge', cover_style: `v2:image:user-a/${coffee}/${picture}` },
     { id: origins, user_id: 'user-a', name: 'Coffee origins', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf' },
@@ -64,6 +65,7 @@ export function backend() {
       },
     },
     from(table: string) {
+      if (table === 'profiles' || table === 'ai_usage') return allowanceTable(table, saves);
       assert(table === 'lessons' || table === 'terms', `unexpected table ${table}`);
       const filters: Array<[string, unknown]> = [];
       let within: string[] | null = null;
@@ -105,7 +107,7 @@ export function backend() {
       return q;
     },
   } as unknown as SupabaseClient;
-  return { client, lessons, cards, files, deletes, updates, rpcCalls };
+  return { client, lessons, cards, files, deletes, updates, rpcCalls, saves };
 }
 
 export async function send(client: SupabaseClient, method: string, params: unknown, views?: MemqViews) {

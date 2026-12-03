@@ -2,6 +2,7 @@ import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer, VIEW_MIME, viewUri, type MemqViews } from './tools.ts';
 import { memqViews } from '../_shared/memqViews.ts';
+import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 
@@ -17,7 +18,7 @@ type Card = { id: string; term: string; definition: string; explanation: string 
 
 /** One lesson of user-a's with two cards. French press was edited after its
  *  questions were written; Moka pot's questions are current. */
-function backend(options: { mode?: 'knowledge' | 'language'; cards?: Card[] } = {}) {
+function backend(options: { mode?: 'knowledge' | 'language'; cards?: Card[] } = {}, saves: Allowance = allowance()) {
   const cards: Card[] = options.cards ?? [
     { id: french, term: 'French press', definition: 'Coarse grounds steeped four minutes, then pressed.', explanation: null, language_data: null, content_revision: frenchNow, questions: [{ source_revision: before }] },
     { id: moka, term: 'Moka pot', definition: 'Steam pressure pushes water up through the grounds.', explanation: null, language_data: null, content_revision: mokaNow, questions: [{ source_revision: mokaNow }] },
@@ -30,6 +31,7 @@ function backend(options: { mode?: 'knowledge' | 'language'; cards?: Card[] } = 
       return Promise.resolve({ data: { ok: true }, error: null });
     },
     from(table: string) {
+      if (table === 'profiles' || table === 'ai_usage') return allowanceTable(table, saves);
       const filters: Record<string, unknown> = {};
       let within: string[] | null = null;
       const rows = () => {
@@ -55,7 +57,7 @@ function backend(options: { mode?: 'knowledge' | 'language'; cards?: Card[] } = 
   } as unknown as SupabaseClient;
   /** Nothing was written: no RPC, and no insert, update or delete on any table. */
   const untouched = () => rpcCalls.length === 0 && touched.length === 0;
-  return { client, rpcCalls, untouched };
+  return { client, rpcCalls, untouched, saves };
 }
 
 async function send(client: SupabaseClient, method: string, params: unknown, views?: MemqViews) {

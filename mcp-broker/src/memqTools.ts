@@ -398,6 +398,88 @@ function tool<S extends z.ZodType>(definition: {
 /** Every tool, bound to one user. Ownership is enforced per call, not per tool:
  *  each handler filters on `user_id` or goes through an RPC that does. */
 export function memqTools(supabase: SupabaseClient, userId: string): MemqTool[] {
+  return withFreeSaves(supabase, userId, allTools(supabase, userId));
+}
+
+/** How many times a month a free account's AI app may save something into MemQ.
+ *  Pro has no limit. */
+export const FREE_SAVES_PER_MONTH = 5;
+/** What a save is filed under in `ai_usage`. */
+export const SAVE_FEATURE = 'mcp_save';
+type Args = Record<string, unknown>;
+const always = () => true;
+const changesCover = (edit: unknown) => !!edit && typeof edit === 'object' && ('cover_style' in edit || 'cover_picture' in edit);
+/**
+ * The calls that are a save: the AI writing something into the person's lessons
+ * (a lesson, cards, questions, a cover). Reading, drafting and tidying (renaming,
+ * moving, deleting, which the in-chat views do without the AI) are not.
+ */
+const SAVES: Record<string, (args: Args) => boolean> = {
+  create_lesson: always,
+  create_lesson_with_practice: always,
+  add_cards: always,
+  add_cards_with_practice: always,
+  add_practice_questions: always,
+  replace_practice_question: always,
+  replace_card_questions: always,
+  update_card: always,
+  update_card_with_practice: always,
+  update_cards_with_practice: always,
+  update_lesson: changesCover,
+  update_lessons: (args) => Array.isArray(args.lessons) && args.lessons.some(changesCover),
+};
+/** A batch that saved nothing is not a save. */
+function savedSomething(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return true;
+  const { results, cards_saved } = result as { results?: Array<{ saved?: boolean }>; cards_saved?: number };
+  if (cards_saved === 0) return false;
+  if (Array.isArray(results) && results.length && results.every((item) => item.saved === false)) return false;
+  return true;
+}
+
+/**
+ * Free accounts get FREE_SAVES_PER_MONTH saves a calendar month (UTC), as the
+ * app's AI credits do. Checked before a save and counted once it worked; a save
+ * that failed costs nothing. Counted in `ai_usage` as the caller, so row-level
+ * security makes the count theirs: they can add rows, never remove one, and
+ * cannot make themselves Pro (20261113110000). Two saves at the same moment can
+ * both pass the last free one: a sixth save at worst, never a free month.
+ */
+function withFreeSaves(supabase: SupabaseClient, userId: string, tools: MemqTool[]): MemqTool[] {
+  async function allow() {
+    const { data: profile, error: profileError } = await supabase.from('profiles').select('is_pro').eq('id', userId).maybeSingle();
+    if (!profileError && (profile as { is_pro?: boolean } | null)?.is_pro === true) return;
+    const now = new Date();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+    const { count, error } = await supabase.from('ai_usage').select('id', { count: 'exact', head: true })
+      .eq('user_id', userId).eq('feature', SAVE_FEATURE).gte('created_at', since);
+    // A count that could not be read must not hand out saves.
+    if (error || typeof count !== 'number') throw new UserFacingToolError('MemQ could not check this account’s free saves, so nothing was saved. Try again in a moment.');
+    if (count < FREE_SAVES_PER_MONTH) return;
+    const back = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+    throw new UserFacingToolError(`This MemQ account has used its ${FREE_SAVES_PER_MONTH} free saves from AI apps this month, so nothing was saved. MemQ Pro has no limit: upgrade in the MemQ app. Otherwise the free saves come back on ${back}.`);
+  }
+  return tools.map((tool) => {
+    const counts = SAVES[tool.name];
+    if (!counts) return tool;
+    return {
+      ...tool,
+      run: async (args: unknown) => {
+        if (!counts(args && typeof args === 'object' ? args as Args : {})) return await tool.run(args);
+        await allow();
+        const result = await tool.run(args);
+        if (savedSomething(result)) {
+          // Not counting one is the cheaper mistake: the save is already made.
+          try { await supabase.from('ai_usage').insert({ user_id: userId, feature: SAVE_FEATURE }); } catch { /* uncounted */ }
+        }
+        return result;
+      },
+    };
+  });
+}
+
+function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
   async function ownedLesson(id: string) {
     const { data, error } = await supabase.from('lessons').select('id, name, learning_mode, cover_style').eq('id', id).eq('user_id', userId).maybeSingle();
     if (error || !data) throw new UserFacingToolError('Lesson not found or not accessible.');

@@ -1,16 +1,17 @@
 import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer } from './tools.ts';
+import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
 const lessonId = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
-function backend(owner = 'user-a', lessonCount = 1) {
+function backend(owner = 'user-a', lessonCount = 1, saves: Allowance = allowance()) {
   const writes: Record<string, unknown>[] = [];
   const rpcCalls: Record<string, unknown>[] = [];
   const stored: Array<{ path: string; type: string; bytes: Uint8Array }> = [];
   const removed: string[] = [];
   return {
-    writes, rpcCalls, stored, removed,
+    writes, rpcCalls, stored, removed, saves,
     client: {
       storage: {
         from(bucket: string) {
@@ -33,6 +34,7 @@ function backend(owner = 'user-a', lessonCount = 1) {
         return { data: { id: lessonId, cards_created: (args.p_cards as unknown[]).length }, error: null };
       },
       from(table: string) {
+        if (table === 'profiles' || table === 'ai_usage') return allowanceTable(table, saves);
         const filters: Record<string, string> = {};
         let action = 'read';
         let changes: Record<string, unknown> = {};

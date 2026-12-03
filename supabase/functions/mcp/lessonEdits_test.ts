@@ -1,6 +1,7 @@
 import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer, viewUri, type MemqViews } from './tools.ts';
+import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
 // Changing lessons' names, descriptions and covers: draft_lesson_edits shows the
 // change, update_lessons saves what the person ticked.
@@ -18,7 +19,7 @@ type Lesson = { id: string; user_id: string; name: string; description: string |
 type File = { path: string; type: string; bytes: Uint8Array; made: number };
 
 /** user-a has two lessons, one with a picture cover; someone else has a third. */
-function backend() {
+function backend(saves: Allowance = allowance()) {
   const lessons: Lesson[] = [
     { id: coffee, user_id: 'user-a', name: 'Coffee brewing methods', description: null, learning_mode: 'knowledge', cover_style: `v2:image:user-a/${coffee}/${oldPicture}` },
     { id: origins, user_id: 'user-a', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf' },
@@ -49,6 +50,7 @@ function backend() {
       },
     },
     from(table: string) {
+      if (table === 'profiles' || table === 'ai_usage') return allowanceTable(table, saves);
       assert(table === 'lessons', `unexpected table ${table}`);
       const filters: Record<string, unknown> = {};
       let within: string[] | null = null;
@@ -69,7 +71,7 @@ function backend() {
       return q;
     },
   } as unknown as SupabaseClient;
-  return { client, lessons, files, removed, updates };
+  return { client, lessons, files, removed, updates, saves };
 }
 
 async function send(client: SupabaseClient, method: string, params: unknown, views?: MemqViews, pictureOrigin?: string) {

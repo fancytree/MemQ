@@ -22,6 +22,7 @@ import { Card } from '@/components/ui/Card';
 import { BrandMark, type BrandName } from '@/components/ui/BrandMark';
 import { BackButton } from '@/components/ui/RoundButtons';
 import { Sheet } from '@/components/ui/Sheet';
+import { useSubscription } from '@/context/SubscriptionContext';
 import { mcpServerUrl as serverUrl, setMcpGuidanceDismissed } from '@/lib/mcp';
 import { space, radius, type, colors, fonts } from '@/theme';
 import { layout } from '@/theme/spacing';
@@ -127,12 +128,15 @@ function List({ onChoose, offerDismiss, dismissed, onDismiss, onConnected }: {
   onDismiss: (next: boolean) => void;
   onConnected: () => void;
 }) {
+  // The broker's limit (memqTools.ts, FREE_SAVES_PER_MONTH): said here so the
+  // sixth save of a month is not the first anyone hears of it.
+  const { isPro } = useSubscription();
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.body}>
       <Text style={styles.intro}>
         Connect MemQ to Claude or ChatGPT. Ask there for new lessons, or to see and
         tidy the ones you have. It reaches your lessons, cards and practice
-        questions, never your progress.
+        questions, never your progress.{isPro ? '' : ' On the free plan it can save 5 times a month. Pro has no limit.'}
       </Text>
 
       <Text style={styles.sectionLabel}>Which app are you using?</Text>
