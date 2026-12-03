@@ -38,6 +38,8 @@
  * said so by asking.
  */
 
+import { CARD_EXPLANATION } from './cardExplanation.ts';
+
 /** A language tag from the phone, as far as it can be trusted to go in a prompt:
  *  letters, digits and hyphens. Anything else is treated as not sent. */
 export function learnerLanguage(value: unknown): string | null {
@@ -77,7 +79,7 @@ The other three are how you work out which language the learner can read:
 Check it before you write a card: when request_language and learning_language are different and no language was asked for, explain_in must be request_language — however short the request is. One word is enough to tell: "意大利语" is written in Chinese, so its cards are explained in Chinese; "German" is written in English, so English.
 Then write every definition and every explanation in exactly explain_in — all of them, never one field in one language and another in another.
 Keep the target-language term and examples in the language being learned. Do not invent a translation when the request does not call for one.
-The explanation is an optional short usage note; do not duplicate structured fields in it.
+The explanation: ${CARD_EXPLANATION} Do not duplicate the structured fields (pronunciation, forms, example) in it.
 Set kind to "word" for a single word, "phrase" for a multi-word expression or idiom, and "grammar" for a grammar pattern or construction; the app chooses how to practise the card from it. Whenever possible make the example sentence contain the term exactly as written on the card, so the app can turn it into a fill-the-gap question; for a grammar pattern the example should be a short natural sentence that uses the pattern. Only list synonyms and antonyms that are reliable single words or short phrases in the language being learned.
 Infer a valid BCP-47 language code for iOS speech (for example en-US, es-ES, fr-FR, zh-CN). Use an empty string if unsure.
 Give one natural example in the same language as the term. Pronunciation may be IPA, pinyin, or another appropriate reading guide. Forms should contain only relevant grammar information.

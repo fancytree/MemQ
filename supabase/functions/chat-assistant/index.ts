@@ -10,6 +10,7 @@ import { meter, openGate, type Meter } from '../_shared/aiGateStore.ts';
 import OpenAI from 'https://esm.sh/openai@4';
 // @ts-ignore - Deno remote import
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { CARD_EXPLANATION } from '../_shared/cardExplanation.ts';
 
 // CORS 响应头
 const corsHeaders = {
@@ -550,7 +551,7 @@ Deno.serve(async (req) => {
 Return ONLY valid JSON with reply_text and a non-null extracted_term.
 The extracted_term must include term, definition, explanation, language_data, suggested_action, target_lesson_name, and target_lesson_id when saving to an existing lesson.
 Use a concise definition in the term's language. Never translate or assume the user's native language.
-The explanation is an optional short usage note, not a duplicate of the structured language fields.
+The explanation: ${CARD_EXPLANATION} Do not duplicate the structured language fields in it.
 The language_data object has language_code (BCP-47 speech locale, e.g. en-US or es-ES), pronunciation (IPA or suitable reading guide), part_of_speech, forms, example, synonyms[], antonyms[], collocations[]. Give one natural example in the term's language. Leave fields empty when irrelevant, especially for grammar patterns. Never invent synonyms or antonyms.
 The reply_text should give the term, definition, and one useful example in readable text.
 User's Existing Lessons:
