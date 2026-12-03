@@ -1,0 +1,5 @@
+{
+  "redirects": [
+    { "source": "/oauth/consent", "destination": "/oauth/consent/", "permanent": false }
+  ]
+}
