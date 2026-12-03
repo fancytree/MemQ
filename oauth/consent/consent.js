@@ -1,4 +1,4 @@
-import { CONSENT_ENABLED, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=2';
+import { CONSENT_ENABLED, APPLE_WEB_ENABLED, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=3';
 if (!CONSENT_ENABLED) {
   const status = document.getElementById('status');
   status.textContent = 'Connections are not available yet.';
@@ -60,7 +60,8 @@ async function signInWithProvider(provider) {
   if (error) { showError('Could not start sign in. Please try another method.'); setBusy(false); }
 }
 $('google').addEventListener('click', () => signInWithProvider('google'));
-$('apple').addEventListener('click', () => signInWithProvider('apple'));
+if (APPLE_WEB_ENABLED) $('apple').addEventListener('click', () => signInWithProvider('apple'));
+else $('apple').hidden = true;
 $('approve').addEventListener('click', () => decide(true));
 $('deny').addEventListener('click', () => decide(false));
 $('switch').addEventListener('click', async () => { setBusy(true); await supabase.auth.signOut({ scope: 'local' }); $('consent').hidden = true; $('email').value = ''; await load(); setBusy(false); });
