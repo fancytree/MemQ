@@ -43,8 +43,6 @@
     },
     // The coordinated broker at memq-mcp.riverstudio.cc: `wrangler deploy --env production`.
     // Before the first deploy (docs/mcp/production-broker.zh-CN.md):
-    //   - create the KV namespace and put its ID below;
-    //   - register the broker as an OAuth client in Supabase and put its ID below;
     //   - `wrangler secret put SESSION_ENCRYPTION_KEY --env production`.
     // It refuses to start until all of them are real (src/runtime.ts).
     "production": {
@@ -55,7 +53,7 @@
       // client metadata and cover pictures from addresses it is given.
       "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
       "observability": { "enabled": true },
-      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "55f3e0ed20334276bf495ce44899fa9f" }],
       "durable_objects": {
         "bindings": [
           { "name": "GRANT_COORDINATORS", "class_name": "GrantCoordinator" },
@@ -70,7 +68,8 @@
         "SUPABASE_URL": "https://sbwkwfqjpbwmacmrprwn.supabase.co",
         // The same publishable key the app ships with (lib/supabase.ts).
         "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNid2t3ZnFqcGJ3bWFjbXJwcnduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ5OTYyNTQsImV4cCI6MjA4MDU3MjI1NH0.qfYwvgx0lphtX7_QDIOcgcbHRUtfM12UMNy0MmQr-mw",
-        "SUPABASE_OAUTH_CLIENT_ID": "local-unconfigured",
+        // "MemQ for AI apps" in Supabase (Authentication > OAuth Apps): public, PKCE.
+        "SUPABASE_OAUTH_CLIENT_ID": "db458b94-5ec1-4e36-a77f-62d31b9cd75a",
         // The app's own address, allowed to manage connections from a browser.
         "APP_WEB_ORIGIN": ""
       }

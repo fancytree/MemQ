@@ -86,8 +86,10 @@ const authHandler = {
         const verifier = b64(crypto.getRandomValues(new Uint8Array(48)));
         const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
         const upstream = await oauth.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers });
+        // Not openid: that asks Supabase for an ID token, which it cannot sign while the
+        // project uses an HS256 secret. The user is checked through /auth/v1/user instead.
         const target = new URL('/auth/v1/oauth/authorize', env.SUPABASE_URL);
-        target.search = new URLSearchParams({ client_id: env.SUPABASE_OAUTH_CLIENT_ID, redirect_uri: callbackUri(env), response_type: 'code', scope: 'openid', code_challenge: challenge, code_challenge_method: 'S256', state: upstream.state }).toString();
+        target.search = new URLSearchParams({ client_id: env.SUPABASE_OAUTH_CLIENT_ID, redirect_uri: callbackUri(env), response_type: 'code', scope: 'email', code_challenge: challenge, code_challenge_method: 'S256', state: upstream.state }).toString();
         upstream.headers.set('Location', target.toString());
         return new Response(null, { status: 302, headers: upstream.headers });
       }
