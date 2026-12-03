@@ -1,6 +1,6 @@
 # MCP broker 上线：断开连接的生产级做法
 
-2026-12-01 起写。broker 是 Claude、ChatGPT 连 MemQ 时经过的那一层（`mcp-broker/`），正式地址定为 `mcp.riverstudio.cc`。
+2026-12-01 起写。broker 是 Claude、ChatGPT 连 MemQ 时经过的那一层（`mcp-broker/`），正式地址定为 `memq-mcp.riverstudio.cc`。
 
 ## 为什么要改
 
@@ -40,9 +40,9 @@ Codex 之前已经做好了强一致的版本（设计见 `authorization-consist
 1. `riverstudio.cc` 的 DNS 已经转到 Cloudflare（2026-12-01）。等注册局生效、Cloudflare 显示 Active。
 2. 在 Cloudflare 建 KV：`wrangler kv namespace create OAUTH_KV --env production`，把 ID 填进 `wrangler.jsonc` 的 `env.production`。
 3. 生成会话密钥并存为 secret：`wrangler secret put SESSION_ENCRYPTION_KEY --env production`。密钥丢了，所有连接要重新连；换密钥前要先定轮换办法。
-4. Supabase 正式项目：打开 OAuth Server，授权页指向官网的 `/oauth/consent`，注册 broker 为客户端，回调地址 `https://mcp.riverstudio.cc/oauth/callback`，把客户端 ID 填进 `SUPABASE_OAUTH_CLIENT_ID`。这是正式环境的登录配置，需要 River 同意。
+4. Supabase 正式项目：打开 OAuth Server，授权页指向官网的 `/oauth/consent`（Supabase 把它接在 Site URL 后面，所以 Site URL 要是 `https://memq.riverstudio.cc`；Site URL 也决定邮件里的链接，改之前先确认），注册 broker 为客户端，回调地址 `https://memq-mcp.riverstudio.cc/oauth/callback`，把客户端 ID 填进 `SUPABASE_OAUTH_CLIENT_ID`。这是正式环境的登录配置，需要 River 同意。
 5. `wrangler deploy --env production`。
-6. app 里填 `EXPO_PUBLIC_MCP_BROKER_URL=https://mcp.riverstudio.cc` 和 `EXPO_PUBLIC_MCP_SERVER_URL=https://mcp.riverstudio.cc/mcp`。
+6. app 里填 `EXPO_PUBLIC_MCP_BROKER_URL=https://memq-mcp.riverstudio.cc` 和 `EXPO_PUBLIC_MCP_SERVER_URL=https://memq-mcp.riverstudio.cc/mcp`。
 
 ## 已经验证的
 

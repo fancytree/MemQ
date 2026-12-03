@@ -41,7 +41,7 @@
         "APP_WEB_ORIGIN": ""
       }
     },
-    // The coordinated broker at mcp.riverstudio.cc: `wrangler deploy --env production`.
+    // The coordinated broker at memq-mcp.riverstudio.cc: `wrangler deploy --env production`.
     // Before the first deploy (docs/mcp/production-broker.zh-CN.md):
     //   - create the KV namespace and put its ID below;
     //   - register the broker as an OAuth client in Supabase and put its ID below;
@@ -50,7 +50,7 @@
     "production": {
       "name": "memq-mcp-broker",
       "workers_dev": false,
-      "routes": [{ "pattern": "mcp.riverstudio.cc", "custom_domain": true }],
+      "routes": [{ "pattern": "memq-mcp.riverstudio.cc", "custom_domain": true }],
       // Outbound requests may only reach the public internet: the broker fetches
       // client metadata and cover pictures from addresses it is given.
       "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -66,7 +66,7 @@
       "vars": {
         "BROKER_ENABLED": "true",
         "BROKER_COORDINATED": "true",
-        "BROKER_ORIGIN": "https://mcp.riverstudio.cc",
+        "BROKER_ORIGIN": "https://memq-mcp.riverstudio.cc",
         "SUPABASE_URL": "https://sbwkwfqjpbwmacmrprwn.supabase.co",
         // The same publishable key the app ships with (lib/supabase.ts).
         "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNid2t3ZnFqcGJ3bWFjbXJwcnduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ5OTYyNTQsImV4cCI6MjA4MDU3MjI1NH0.qfYwvgx0lphtX7_QDIOcgcbHRUtfM12UMNy0MmQr-mw",
