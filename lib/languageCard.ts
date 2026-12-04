@@ -82,3 +82,23 @@ export function inferLanguageKind(term: string, data?: LanguageCardData | null):
   if (/\s/.test(text)) return 'phrase';
   return 'word';
 }
+
+/**
+ * The language a set of cards is mostly in, as a speech code, or undefined when
+ * none of them says.
+ *
+ * A lesson has no language of its own; its cards do, one each, and usually the
+ * same one. This is what a card that names none is read in, and what decides
+ * how many voices a lesson is offered. A tie goes to the card that comes first.
+ */
+export function mainLanguage(cards: readonly { language_data?: unknown }[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const card of cards) {
+    const code = normalizeLanguageData(card.language_data).language_code;
+    if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  let best: string | undefined;
+  let most = 0;
+  for (const [code, count] of counts) if (count > most) { best = code; most = count; }
+  return best;
+}

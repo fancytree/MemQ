@@ -1,0 +1,17 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="252" height="196" viewBox="0 0 252 196" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="ai-chat">
+<path id="Shadow" d="M230 7H22C11.5066 7 3 15.5066 3 26V176C3 186.493 11.5066 195 22 195H230C240.493 195 249 186.493 249 176V26C249 15.5066 240.493 7 230 7Z" fill="#E7D8F5"/>
+<path id="Face" d="M229 1.25H21C10.5066 1.25 1.25 10.5066 1.25 21V170C1.25 180.493 10.5066 189.75 21 189.75H229C239.493 189.75 248.75 180.493 248.75 170V21C248.75 10.5066 239.493 1.25 229 1.25Z" fill="#FFFCFF" stroke-width="2.5" stroke="#E3C9FA"/>
+<path id="Ask" d="M110 18H218C226.284 18 233 24.7157 233 33V39C233 47.2843 226.284 54 218 54H128L116 64L117 54H110C101.716 54 95 47.2843 95 39V33C95 24.7157 101.716 18 110 18Z" fill="#6C3CBC"/>
+<path id="Ask-words" d="M112 36H188" stroke-width="8" stroke-linecap="round" stroke="#FFFCFF"/>
+<circle id="Pick-1" cx="34" cy="86" r="10" fill="#EEFC41" stroke-width="2.5" stroke="#600DA4"/>
+<path id="Tick-1" d="M29.5 86.5L32.6 89.6L38.6 82.6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke="#600DA4"/>
+<path id="Card-1" d="M56 86H176" stroke-width="10" stroke-linecap="round" stroke="#D9AEFA"/>
+<circle id="Pick-2" cx="34" cy="120" r="10" fill="#EEFC41" stroke-width="2.5" stroke="#600DA4"/>
+<path id="Tick-2" d="M29.5 120.5L32.6 123.6L38.6 116.6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke="#600DA4"/>
+<path id="Card-2" d="M56 120H150" stroke-width="10" stroke-linecap="round" stroke="#D9AEFA"/>
+<circle id="Pick-3" cx="34" cy="154" r="9" fill="#FFFCFF" stroke-width="2.5" stroke="#D9AEFA"/>
+<path id="Card-3" d="M56 154H130" stroke-width="10" stroke-linecap="round" stroke="#EBDDFA"/>
+<path id="Save" d="M178 142H218C224.627 142 230 147.373 230 154C230 160.627 224.627 166 218 166H178C171.373 166 166 160.627 166 154C166 147.373 171.373 142 178 142Z" fill="#EEFC41" stroke-width="2.5" stroke="#BCCB20"/>
+</g>
+</svg>

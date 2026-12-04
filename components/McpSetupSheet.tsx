@@ -15,11 +15,14 @@ import { Card } from '@/components/ui/Card';
  *
  * It is shown from New Lesson, behind the same EXPO_PUBLIC_MCP_ENABLED flag that
  * hides Connected apps, so it appears only in a build where connecting works.
+ * Only the two launch apps are listed; an app not named here may still connect,
+ * but MemQ makes no claim about it.
  */
 
 import { BrandMark, type BrandName } from '@/components/ui/BrandMark';
 import { BackButton } from '@/components/ui/RoundButtons';
 import { Sheet } from '@/components/ui/Sheet';
+import { useSubscription } from '@/context/SubscriptionContext';
 import { mcpServerUrl as serverUrl, setMcpGuidanceDismissed } from '@/lib/mcp';
 import { space, radius, type, colors, fonts } from '@/theme';
 import { layout } from '@/theme/spacing';
@@ -43,19 +46,20 @@ type Client = {
  *  here, and then you ask. Only the first step is really that app's own. */
 const AFTER: Step[] = [
   {
-    title: 'Sign in and approve',
-    body: 'It sends you here to sign in to MemQ and say yes. Nothing is shared until you do.',
+    title: 'Approve, then sign in',
+    body: 'It opens MemQ. Say yes to the connection and sign in. Nothing is shared until you do.',
   },
   {
-    title: 'Ask it for a lesson',
-    body: 'Say what you want to learn. The lesson and its cards show up in your library.',
+    title: 'Ask for a lesson, or for yours',
+    body: 'Say what you want to learn, keep the cards you want and save. Or ask to see your lessons, and rename, move, merge or delete them right in the chat.',
   },
 ];
 
 const address = serverUrl ? 'the address below' : "MemQ's address";
 
-/** Where to look in each app — not a claim that any of them has been tested against
- *  this server. docs/mcp/README.md is explicit that no such claim is made yet.
+/** The two apps MemQ launches with (docs/mcp/launch-requirements.zh-CN.md), with
+ *  the paths as they were on 2026-12-01, when both were tested end to end against
+ *  a test server: Claude on desktop, ChatGPT on Plus.
  *
  *  These menus get renamed and the plan rules move, which each screen says in its
  *  own words rather than pretending otherwise. */
@@ -67,38 +71,22 @@ const CLIENTS: Client[] = [
     steps: [
       {
         title: 'Settings › Connectors',
-        body: `Choose Add custom connector and give it ${address}.`,
+        body: `Choose Add custom connector, name it MemQ and give it ${address}. Then choose Connect.`,
       },
     ],
-    note: 'Claude reaches the server from its own machines rather than from your phone, so the address has to be one the public internet can reach.',
+    note: 'When a button in MemQ asks Claude to write something, Claude checks with you before sending it. If MemQ has changed since you added it, remove the connector and add it again.',
   },
   {
     name: 'ChatGPT',
     mark: 'openai',
-    where: 'Settings › Apps & Connectors',
+    where: 'Plugins › Add',
     steps: [
       {
-        title: 'Turn on Developer mode first',
-        body: 'Settings › Apps & Connectors › Advanced. Without it the next step is not there to find.',
-      },
-      {
-        title: 'Apps & Connectors › Create',
-        body: `Give it ${address}.`,
+        title: 'Plugins › Add custom MCP server',
+        body: `Choose Add, then Add custom MCP server. Name it MemQ, give it ${address}, keep OAuth and choose Create as a plugin. In a chat, type @MemQ to use it.`,
       },
     ],
-    note: 'Not every plan may add its own connector, and on a work account an admin may have to allow it first. If Developer mode is missing, that is usually why.',
-  },
-  {
-    name: 'Cursor, VS Code and others',
-    mark: 'editors',
-    where: 'Its own MCP settings',
-    steps: [
-      {
-        title: 'Add a remote MCP server',
-        body: `In the editor's MCP settings, add a remote (HTTP) server with ${address}.`,
-      },
-    ],
-    note: 'It has to be the remote kind. A local, command-line MCP entry runs a program on your own machine and will never reach MemQ.',
+    note: 'Cards in the chat need ChatGPT Plus or above. On Free and Go, it answers in text instead.',
   },
 ];
 
@@ -140,11 +128,15 @@ function List({ onChoose, offerDismiss, dismissed, onDismiss, onConnected }: {
   onDismiss: (next: boolean) => void;
   onConnected: () => void;
 }) {
+  // The broker's limit (memqTools.ts, FREE_SAVES_PER_MONTH): said here so the
+  // sixth save of a month is not the first anyone hears of it.
+  const { isPro } = useSubscription();
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.body}>
       <Text style={styles.intro}>
-        MemQ can be connected to an app that writes lessons for you — one that speaks
-        MCP, like Claude. Ask it for a lesson there and the cards land here.
+        Connect MemQ to Claude or ChatGPT. Ask there for new lessons, or to see and
+        tidy the ones you have. It reaches your lessons, cards and practice
+        questions, never your progress.{isPro ? '' : ' On the free plan it can save 5 times a month. Pro has no limit.'}
       </Text>
 
       <Text style={styles.sectionLabel}>Which app are you using?</Text>

@@ -19,6 +19,15 @@ async function assertion(privateKey, jti, subject = clientId, audience = issuer)
 }
 
 describe('pinned provider assertion verifier integration', () => {
+  it('rejects oversized token forms before contacting authorization storage', async () => {
+    const origin = 'http://127.0.0.1:18791';
+    const bindings = { OAUTH_KV: env.OAUTH_KV, BROKER_ENABLED: 'true', BROKER_ORIGIN: origin, SUPABASE_URL: 'http://127.0.0.1:55421', SUPABASE_OAUTH_CLIENT_ID: 'synthetic-client', SUPABASE_ANON_KEY: 'synthetic-key', SESSION_ENCRYPTION_KEY: encode(new Uint8Array(32)), GRANT_COORDINATORS: env.GRANTS, CONNECTION_INDEX: env.CONNECTION_INDEX, COORDINATED_LOCAL_TEST: 'true', COORDINATED_INDEX_LOCAL_TEST: 'true' };
+    for (const path of ['/oauth/token', '/oauth/register', '/authorize']) {
+      const response = await broker.fetch(new Request(`${origin}${path}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a'.repeat(65537) }), bindings, { waitUntil() {} });
+      expect(response.status).toBe(413);
+      expect((await response.json()).error).toBe('invalid_request');
+    }
+  });
   it('runs the broker consent, upstream callback and coordinated signed token lifecycle', async () => {
     const origin = 'http://127.0.0.1:18791';
     const client = `https://client.example/${crypto.randomUUID()}`;
@@ -28,8 +37,10 @@ describe('pinned provider assertion verifier integration', () => {
     const otherKeys = await crypto.subtle.generateKey(algorithm, true, ['sign', 'verify']);
     const jwk = await crypto.subtle.exportKey('jwk', keys.publicKey);
     const otherJwk = await crypto.subtle.exportKey('jwk', otherKeys.publicKey);
-    const bindings = { OAUTH_KV: env.OAUTH_KV, BROKER_ENABLED: 'true', BROKER_ORIGIN: origin, SUPABASE_URL: 'http://127.0.0.1:55421', SUPABASE_OAUTH_CLIENT_ID: 'synthetic-client', SUPABASE_ANON_KEY: 'synthetic-key', SESSION_ENCRYPTION_KEY: encode(new Uint8Array(32)), GRANT_COORDINATORS: env.GRANTS, ASSERTION_REPLAY: env.REPLAY, COORDINATED_LOCAL_TEST: 'true', LOCAL_ASSERTION_REPLAY_TEST: 'true', LOCAL_CIMD_TEST: 'true' };
+    const bindings = { OAUTH_KV: env.OAUTH_KV, BROKER_ENABLED: 'true', BROKER_ORIGIN: origin, SUPABASE_URL: 'http://127.0.0.1:55421', SUPABASE_OAUTH_CLIENT_ID: 'synthetic-client', SUPABASE_ANON_KEY: 'synthetic-key', SESSION_ENCRYPTION_KEY: encode(new Uint8Array(32)), GRANT_COORDINATORS: env.GRANTS, CONNECTION_INDEX: env.CONNECTION_INDEX, COORDINATED_LOCAL_TEST: 'true', COORDINATED_INDEX_LOCAL_TEST: 'true', ASSERTION_REPLAY: env.REPLAY, LOCAL_ASSERTION_REPLAY_TEST: 'true', LOCAL_CIMD_TEST: 'true' };
     const ctx = { waitUntil() {} };
+    expect((await broker.fetch(new Request(`${origin}/.well-known/oauth-authorization-server`), { ...bindings, CONNECTION_INDEX: undefined }, ctx)).status).toBe(503);
+    expect((await broker.fetch(new Request(`${origin}/.well-known/oauth-authorization-server`), { ...bindings, COORDINATED_LOCAL_TEST: 'false' }, ctx)).status).toBe(503);
     let upstreamRefreshes = 0;
     vi.stubGlobal('fetch', async (input, init) => {
       const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -78,8 +89,28 @@ describe('pinned provider assertion verifier integration', () => {
       const callbackCookie = approved.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
       const completed = await broker.fetch(new Request(callback, { headers: { cookie: callbackCookie } }), bindings, ctx);
       expect(completed.status).toBe(302);
+      const expectNoUpstreamSecrets = async () => {
+        let cursor;
+        do {
+          const stored = await env.OAUTH_KV.list(cursor ? { cursor } : {});
+          for (const key of stored.keys) {
+            const value = await env.OAUTH_KV.get(key.name);
+            expect(value || '').not.toContain('synthetic-upstream-access');
+            expect(value || '').not.toContain('synthetic-upstream-refresh');
+          }
+          cursor = stored.list_complete ? undefined : stored.cursor;
+        } while (cursor);
+      };
+      await expectNoUpstreamSecrets();
       const redirect = new URL(completed.headers.get('location'));
       expect(redirect.searchParams.get('state')).toBe('synthetic-state');
+      const direct = `${json({ alg: 'none' })}.${json({ sub: 'synthetic-user' })}.synthetic`;
+      const list = async () => {
+        const response = await broker.fetch(new Request(`${origin}/connections`, { headers: { authorization: `Bearer ${direct}` } }), bindings, ctx);
+        expect(response.status).toBe(200);
+        return (await response.json()).connections;
+      };
+      expect((await list()).map((grant) => grant.status)).toEqual(['pending']);
       const signed = async () => assertion(keys.privateKey, crypto.randomUUID(), client, origin);
       const tokenForm = new URLSearchParams({ grant_type: 'authorization_code', code: redirect.searchParams.get('code'), redirect_uri: 'https://client.example/callback', code_verifier: verifier, resource: `${origin}/mcp`, client_id: client, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await signed() });
       const wrongTokenResource = new URLSearchParams(tokenForm);
@@ -91,7 +122,9 @@ describe('pinned provider assertion verifier integration', () => {
       const exchange = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: tokenForm }), bindings, ctx);
       const tokens = await exchange.json();
       expect(exchange.status, JSON.stringify(tokens)).toBe(200);
+      await expectNoUpstreamSecrets();
       expect(tokens.refresh_token).toBeTruthy();
+      expect((await list()).map((grant) => grant.status)).toEqual(['active']);
       const foreignRevoke = new URLSearchParams({ token: tokens.refresh_token, client_id: otherClient, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await assertion(otherKeys.privateKey, crypto.randomUUID(), otherClient, origin) });
       expect((await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: foreignRevoke }), bindings, ctx)).status).toBe(200);
       const forgedRevoke = new URLSearchParams({ token: tokens.refresh_token, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await assertion(otherKeys.privateKey, crypto.randomUUID(), client, origin) });
@@ -108,19 +141,87 @@ describe('pinned provider assertion verifier integration', () => {
       const refresh = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: refreshForm }), bindings, ctx);
       const rotated = await refresh.json();
       expect(refresh.status, JSON.stringify(rotated)).toBe(200);
+      await expectNoUpstreamSecrets();
       expect(upstreamRefreshes).toBe(1);
       const replay = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: refreshForm }), bindings, ctx);
       expect((await replay.json()).error).toBe('invalid_client');
+      const oldTokenReplay = new URLSearchParams(refreshForm);
+      oldTokenReplay.set('client_assertion', await signed());
+      const oldTokenResult = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: oldTokenReplay }), bindings, ctx);
+      expect(oldTokenResult.status).toBe(503);
+      expect(upstreamRefreshes).toBe(1);
+      expect((await list()).map((grant) => grant.status)).toEqual(['active']);
       // Client identity is taken from the assertion only after provider verification.
       const revokeForm = new URLSearchParams({ token: rotated.refresh_token, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await signed() });
       const revoke = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: revokeForm }), bindings, ctx);
       expect(revoke.status).toBe(200);
+      expect((await env.CONNECTION_INDEX.getByName('synthetic-user').list('synthetic-user')).items).toEqual([]);
+      expect(await list()).toEqual([]);
       const after = await broker.fetch(new Request(`${origin}/mcp`, { headers: { authorization: `Bearer ${rotated.access_token}` } }), bindings, ctx);
       expect(after.status).toBe(401);
       const afterRevokeForm = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rotated.refresh_token, client_id: client, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await signed() });
       const afterRevoke = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: afterRevokeForm }), bindings, ctx);
       expect(afterRevoke.status).not.toBe(200);
       expect(upstreamRefreshes).toBe(1);
+
+      // The provider itself revokes a grant when its already-used code is replayed.
+      // The strongly consistent grant and index must also be denied.
+      const nextConsent = await broker.fetch(new Request(`${origin}/authorize?${params}`), bindings, ctx);
+      const nextHandle = (await nextConsent.text()).match(/name="handle" value="([^"]+)"/)?.[1];
+      const nextCookie = nextConsent.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
+      const nextApproved = await broker.fetch(new Request(`${origin}/authorize`, { method: 'POST', headers: { cookie: nextCookie }, body: new URLSearchParams({ handle: nextHandle, decision: 'approve' }) }), bindings, ctx);
+      const nextCallback = new URL(`${origin}/oauth/callback`);
+      nextCallback.searchParams.set('state', new URL(nextApproved.headers.get('location')).searchParams.get('state'));
+      nextCallback.searchParams.set('code', 'another-synthetic-code');
+      const nextCallbackCookie = nextApproved.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ');
+      const nextCompleted = await broker.fetch(new Request(nextCallback, { headers: { cookie: nextCallbackCookie } }), bindings, ctx);
+      const nextCode = new URL(nextCompleted.headers.get('location')).searchParams.get('code');
+      const nextForm = new URLSearchParams({ grant_type: 'authorization_code', code: nextCode, redirect_uri: 'https://client.example/callback', code_verifier: verifier, resource: `${origin}/mcp`, client_id: client, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: await signed() });
+      const nextExchange = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: nextForm }), bindings, ctx);
+      const nextTokens = await nextExchange.json();
+      expect(nextExchange.status).toBe(200);
+      const nextGrant = env.GRANTS.getByName(nextCode.split(':')[1]);
+      const foreignCode = new URLSearchParams(nextForm);
+      foreignCode.set('client_id', otherClient);
+      foreignCode.set('client_assertion', await assertion(otherKeys.privateKey, crypto.randomUUID(), otherClient, origin));
+      const foreignReplay = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: foreignCode }), bindings, ctx);
+      expect((await foreignReplay.json()).error).toBe('invalid_grant');
+      expect(await nextGrant.listingState('synthetic-user')).toBe('active');
+      const forgedCode = new URLSearchParams(nextForm);
+      forgedCode.set('code', `${nextCode}x`);
+      forgedCode.set('client_assertion', await signed());
+      const forgedReplay = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: forgedCode }), bindings, ctx);
+      expect((await forgedReplay.json()).error).toBe('invalid_grant');
+      expect(await nextGrant.listingState('synthetic-user')).toBe('active');
+      nextForm.set('client_assertion', await signed());
+      const failingBindings = { ...bindings, GRANT_COORDINATORS: { getByName: () => ({ revoke: async () => false }) } };
+      const failedReplay = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: nextForm }), failingBindings, ctx);
+      expect(failedReplay.status).toBe(503);
+      expect(await nextGrant.listingState('synthetic-user')).toBe('active');
+      expect((await list()).map((grant) => grant.status)).toEqual(['active']);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nextTokens.access_token)));
+      const tokenKey = `token:synthetic-user:${nextCode.split(':')[1]}:${Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      const cachedToken = await env.OAUTH_KV.get(tokenKey, { type: 'json' });
+      expect(cachedToken).toBeTruthy();
+      nextForm.set('client_assertion', await signed());
+      const replayedCode = await broker.fetch(new Request(`${origin}/oauth/token`, { method: 'POST', body: nextForm }), bindings, ctx);
+      expect((await replayedCode.json()).error_description).toBe('Authorization code already used');
+      expect(await nextGrant.listingState('synthetic-user')).toBe('revoked');
+      expect(await list()).toEqual([]);
+      expect((await broker.fetch(new Request(`${origin}/mcp`, { headers: { authorization: `Bearer ${nextTokens.access_token}` } }), bindings, ctx)).status).toBe(401);
+      let staleReads = 0;
+      const staleKv = new Proxy(env.OAUTH_KV, { get(target, property) {
+        if (property === 'get') return async (key, ...args) => {
+          if (key === tokenKey) { staleReads++; return cachedToken; }
+          return target.get(key, ...args);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      const staleAccess = await broker.fetch(new Request(`${origin}/mcp`, { headers: { authorization: `Bearer ${nextTokens.access_token}` } }), { ...bindings, OAUTH_KV: staleKv }, ctx);
+      expect(staleReads).toBeGreaterThan(0);
+      expect(staleAccess.status).toBe(401);
+      expect(await staleAccess.text()).toBe('Unauthorized');
     } finally { vi.unstubAllGlobals(); }
   });
   it('enables client metadata only on the guarded local broker with replay protection', async () => {

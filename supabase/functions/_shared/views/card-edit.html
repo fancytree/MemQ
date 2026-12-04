@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit a card</title>
+<!--
+  An edit to one MemQ card, proposed by the AI and saved by the person
+  (draft_card_edit). The app's card form: Term, Definition, Explanation, with
+  the AI's version filled in for the person to adjust.
+
+  The AI wrote new questions for the card as it proposed it. Saved as proposed,
+  the card and those questions go in together, so nothing is left stale. If the
+  person changes the text first, those questions were written for other words:
+  the card is saved alone, its old questions pause until rewritten, and the
+  conversation is told so it can offer to rewrite them.
+-->
+<style>
+/* @include view.css */
+textarea.well { min-height: 0; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+
+  const LIMITS = { term: 300, definition: 4000, explanation: 4000 };
+  const state = {
+    phase: 'loading',   // loading | ready | failed | cancelled
+    draft: null,        // { lesson, card, changes, questions }
+    fields: null,       // what the form holds now
+    saving: false,
+    error: '',
+    saved: null,        // { term, stale }
+  };
+  const lessonCover = () => coverColor(state.draft.lesson.id, state.draft.lesson.cover_style);
+  const tidy = (text) => String(text ?? '').trim();
+  /** The card as the AI proposed it. */
+  function proposal() {
+    const { card, changes } = state.draft;
+    const pick = (key) => (key in changes ? changes[key] : card[key]);
+    return { term: tidy(pick('term')), definition: tidy(pick('definition')), explanation: tidy(pick('explanation')) };
+  }
+  const editedByPerson = () => ['term', 'definition', 'explanation'].some((key) => tidy(state.fields[key]) !== proposal()[key]);
+
+  function onResult(result) {
+    const data = result && result.structuredContent;
+    if (!data || !data.lesson || !data.card || !data.changes || !Array.isArray(data.questions)) { state.phase = 'failed'; redraw(); return; }
+    state.draft = data;
+    state.fields = proposal();
+    state.phase = 'ready';
+    redraw();
+    stayInChat(redraw);
+    void recheck();
+  }
+
+  /** The page can be drawn again later, after this edit was saved: if the card
+   *  already reads as proposed, say so rather than offer to save it twice. */
+  async function recheck() {
+    try {
+      const { lesson, card } = state.draft;
+      let offset = 0;
+      for (let page = 0; page < 10 && offset !== null; page++) {
+        const answer = await callTool('list_cards', { lesson_id: lesson.id, limit: 100, offset });
+        const found = (answer.cards || []).find((item) => item.id === card.id);
+        if (found) {
+          const now = { term: tidy(found.term), definition: tidy(found.definition), explanation: tidy(found.explanation) };
+          const wanted = proposal();
+          if (!state.saving && !state.saved && found.content_revision !== card.content_revision
+              && now.term === wanted.term && now.definition === wanted.definition && now.explanation === wanted.explanation) {
+            state.saved = { term: now.term, stale: false, already: true };
+            redraw();
+          }
+          return;
+        }
+        offset = answer.next_offset ?? null;
+      }
+    } catch { /* What the draft said stands. */ }
+  }
+
+  async function save() {
+    if (state.saving) return;
+    const fields = { term: tidy(state.fields.term), definition: tidy(state.fields.definition), explanation: tidy(state.fields.explanation) };
+    if (!fields.term || !fields.definition) { state.error = 'A card needs a term and a definition.'; redraw(); return; }
+    const { lesson, card, changes, questions } = state.draft;
+    const original = { term: tidy(card.term), definition: tidy(card.definition), explanation: tidy(card.explanation) };
+    const differs = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== original[key])
+      .map(([key, value]) => [key, key === 'explanation' && !value ? null : value]));
+    const language = 'language_data' in changes ? { language_data: changes.language_data } : {};
+    if (!Object.keys(differs).length && !('language_data' in changes)) { state.error = 'Nothing has changed.'; redraw(); return; }
+    const asProposed = !editedByPerson();
+    state.saving = true;
+    state.error = '';
+    redraw();
+    try {
+      const base = { lesson_id: lesson.id, card_id: card.id, ...differs, ...language };
+      if (asProposed) await callTool('update_card_with_practice', { ...base, questions });
+      else await callTool('update_card', base);
+      state.saving = false;
+      state.saved = { term: fields.term, stale: !asProposed };
+      redraw();
+      tellModel(asProposed
+        ? `The person saved the edit to the card "${fields.term}" in their MemQ lesson "${lesson.name}", with the questions written for it.`
+        : `The person changed the edit before saving the card "${fields.term}" in their MemQ lesson "${lesson.name}" (card_id ${card.id}). The questions written for the proposal were not saved, and the card's old questions are now paused. Offer to rewrite them: list_cards_needing_questions, then draft_question_update.`);
+    } catch {
+      state.saving = false;
+      state.error = 'Couldn’t save this card. Try again.';
+      redraw();
+      // It may have landed all the same.
+      void recheck();
+    }
+  }
+
+  // ---- Drawing -------------------------------------------------------------------
+  const app = document.getElementById('app');
+  let built = '';
+
+  function redraw() {
+    const key = state.saved ? 'saved' : state.phase;
+    if (key === 'ready' && built === 'ready') { update(); return; }
+    built = key;
+    app.replaceChildren(key === 'saved' ? drawSaved() : key === 'ready' ? drawForm() : key === 'loading' ? drawLoading() : drawGone(key));
+    if (key === 'ready') update();
+    reportSize();
+  }
+
+  function drawLoading() {
+    return h('section', { class: 'view', 'aria-busy': 'true' },
+      h('div', { class: 'head' }, cover(PALETTES.lavender), h('span', { class: 'sr' }, 'Getting the card ready')),
+      h('div', { class: 'skeleton' }), h('div', { class: 'skeleton short' }), h('div', { class: 'skeleton' }));
+  }
+
+  function drawGone(phase) {
+    return h('section', { class: 'view' }, h('p', { class: 'note' }, phase === 'cancelled' ? 'Cancelled.' : 'Ask again to see this edit.'));
+  }
+
+  /** A textarea that grows with what is in it, so nothing scrolls inside the card. */
+  function grow(area) {
+    area.style.height = 'auto';
+    area.style.height = `${area.scrollHeight + 2}px`;
+  }
+
+  function field(key, label, multiline, placeholder) {
+    const id = `card-${key}`;
+    const control = h(multiline ? 'textarea' : 'input', {
+      id, class: 'well', maxlength: LIMITS[key], placeholder, rows: multiline ? 1 : null, type: multiline ? null : 'text',
+      value: state.fields[key],
+      oninput: (event) => {
+        state.fields[key] = event.target.value;
+        state.error = '';
+        if (multiline) grow(event.target);
+        update();
+      },
+    });
+    return [h('label', { class: 'field-label', for: id }, label), control];
+  }
+
+  function drawForm() {
+    const lesson = state.draft.lesson;
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' }, cover(lessonCover()), h('p', { class: 'lead' }, 'In ', h('b', null, lesson.name))),
+      field('term', 'Term', false),
+      field('definition', 'Definition', true),
+      field('explanation', 'Explanation (optional)', true, 'Add context, examples, or usage notes'),
+      h('p', { class: 'error', id: 'error', role: 'alert' }),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', id: 'save', onclick: save }, 'Save')),
+    );
+  }
+
+  function update() {
+    const button = document.getElementById('save');
+    if (button) {
+      button.disabled = state.saving || !tidy(state.fields.term) || !tidy(state.fields.definition);
+      button.textContent = state.saving ? 'Saving…' : 'Save';
+    }
+    for (const area of app.querySelectorAll('textarea')) grow(area);
+    const error = document.getElementById('error');
+    if (error) { error.textContent = state.error; error.hidden = !state.error; }
+    reportSize();
+  }
+
+  function drawSaved() {
+    const { term, stale, already } = state.saved;
+    const lesson = state.draft.lesson;
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' }, cover(lessonCover()),
+        h('p', { class: 'lead' }, h('b', null, term), already ? ' is up to date in ' : ' saved in ', lesson.name, '.')),
+      // Only when the person's own wording means the questions no longer fit.
+      stale && h('p', { class: 'note', style: 'margin-top:8px' }, 'Its questions are paused until they’re rewritten for the new wording.'));
+  }
+
+  startView({ onResult, onCancelled: () => { if (state.phase === 'loading') { state.phase = 'cancelled'; redraw(); } }, redraw });
+})();
+</script>
+</body>
+</html>

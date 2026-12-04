@@ -16,6 +16,28 @@ its two mascot drawings out one above the other down the whole page that way. Th
 second drawing is also `hidden` in the markup and only revealed once the rule that
 stacks it is present, so the worst case is one face and no swap rather than that.
 
+## Symbols are drawn, not typed
+
+The star, the arrows, the tick and the rest live in `glyphs.css`, one masked shape
+each: `<i class="g g-star"></i>`, or the two classes on an element that held nothing
+but the symbol. It takes its size from `font-size` and its colour from `color`, as
+the character it replaced did. Typed, several of them (`✳`, `↗`) are emoji on a
+phone: a green or blue tile where the page meant a purple star. Do not type a
+symbol into any page, the shared navigation and footer included.
+
+`glyphs.css` is linked before each page's own stylesheet, so a page's rule about an
+element (`.spark-a{display:none}` on phones) still beats the glyph's own `display`.
+
+## The page's own colour is the phone's status bar
+
+Safari on iPhone fills the strip behind the clock with the `background-color` of
+`body`, nothing else: a colour on `html` or a `theme-color` meta does not move it
+on iOS 26 (the meta is still there for older Safari and for Chrome). So `body` is
+`#f3ffa6`, the colour every page starts with at its top edge, and what sits below
+is given its own cream: `main` on the home page, the long gradient on the others.
+The hero fades to exactly that colour along its top, or its slanted gradient would
+show a seam on the right. Change the top colour in all of those places together.
+
 ## Keeping it current
 
 `img/current/today-demo.png` is a simulator capture of the app's own `website-preview` route, which renders the Today screen with example content and no personal data. Retake it whenever that screen changes: open `memq://website-preview` and capture with `xcrun simctl io <udid> screenshot`. The development-only route temporarily hides the dev-client floating button and restores its previous setting when leaving; verify the screenshot is the demo screen before using it.
@@ -83,4 +105,31 @@ The `oauth/` pages are local authorization prototypes. Their presence here does 
 
 Before publishing, compare this preview with the existing website source, verify asset and link paths on the target host, and check desktop and mobile layouts. A local preview or copied source is not evidence that the public website has been deployed.
 
+## Public website handoff
+
+The following paths, relative to this directory, are the public-site files needed by the current landing, help and policy pages. Preserve their relative paths when preparing the host update:
+
+```text
+index.html
+help-center.html
+privacy-policy.html
+terms-of-service.html
+site.css
+site.js
+secondary.css
+mascot-rig.js
+components/navbar.html
+components/navbar.css
+components/footer.html
+components/footer.css
+components/load-components.js
+img/current/today-demo.png
+img/current/flame.svg
+img/current/happy.svg
+```
+
+The `oauth/` directory is an experimental local prototype and is **not** part of this public-site handoff. Keep the existing host's unrelated files and routing intact; this list is not an instruction to delete them. The site still needs desktop and mobile visual checks and target-host verification before it is ready to publish.
+
 Local source audit, 2026-11-15: the five standalone HTML pages have no missing relative files or fragment targets, and `node scripts/build-website-mascot.cjs --check` confirms the landing-page mascot matches the app rig. This does not verify links or rendering on the eventual host, the responsive layout, or live deployment.
+
+Local content comparison, 2026-11-16: the text inside `main-content` on the privacy-policy and terms pages matches the repository’s `preview/website-original` copy. This is a comparison with that local copy, not with the live website or legal review.

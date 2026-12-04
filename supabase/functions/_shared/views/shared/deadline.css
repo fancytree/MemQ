@@ -1,0 +1,36 @@
+/*
+  A lesson's deadline field and its month calendar (shared/deadline.js), drawn as
+  the app's lesson settings and deadline sheet draw them. Set into a page after
+  view.css.
+*/
+.deadline-row { display: flex; align-items: center; gap: 12px; }
+.deadline-day {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  text-align: left; cursor: pointer; font-weight: var(--font-weight-semibold);
+}
+.deadline-day:disabled { cursor: default; opacity: 0.6; }
+.deadline-day:focus-visible { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
+.deadline-left { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); font-weight: normal; white-space: nowrap; }
+.deadline-left.past { color: var(--color-text-tertiary); }
+.deadline-row .link:disabled { color: var(--color-text-tertiary); cursor: default; }
+.calendar { margin-top: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--color-border-secondary); }
+.calendar .note { margin-bottom: 8px; }
+.calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.calendar .month { font-weight: var(--font-weight-semibold); font-size: var(--font-text-sm-size); }
+.calendar .turn {
+  width: 44px; height: 44px; border: 0; border-radius: 22px; background: none; cursor: pointer;
+  color: var(--color-text-primary); display: flex; align-items: center; justify-content: center;
+}
+.calendar .turn:focus-visible, .calendar .date:focus-visible { outline: 2px solid var(--memq-action-ink); outline-offset: 2px; }
+.calendar .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.calendar .weekday { height: 30px; display: flex; align-items: center; justify-content: center; color: var(--color-text-secondary); font-size: 12px; }
+.calendar .date {
+  min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--color-text-primary);
+  display: flex; align-items: center; justify-content: center;
+}
+.calendar .date span { width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
+.calendar .date:disabled { color: var(--color-text-tertiary); cursor: default; }
+/* Today is marked even when it is not the day chosen: an outline, since the fill
+   belongs to the choice. */
+.calendar .date.today span { box-shadow: inset 0 0 0 1.5px var(--memq-action-ink); color: var(--memq-action-ink); font-weight: var(--font-weight-semibold); }
+.calendar .date.chosen span { background: var(--memq-action); color: #ffffff; font-weight: var(--font-weight-semibold); }

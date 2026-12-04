@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes to cards</title>
+<!--
+  Edits to several cards of one lesson, proposed by the AI (draft_card_edits) and
+  saved by the person (update_cards_with_practice). Each card is a tile to tick, as
+  the lessons are in lesson-edits: the same question, put the same way. A tile
+  shows the card as it will read, and only what changes on it.
+
+  Each edit carries questions written for the card as edited, and they are saved
+  with it, so no card is left with questions about its old wording. For changing
+  the wording itself there is card-edit, one card at a time.
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+.was { color: var(--color-text-tertiary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); text-decoration: line-through; overflow-wrap: anywhere; }
+.line { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); overflow-wrap: anywhere; }
+.line .label { color: var(--color-text-tertiary); }
+.pick.off .line { color: var(--color-text-tertiary); }
+.pick .box { margin-top: 1px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+  // @include lesson-cover.js
+
+  // ---- State ---------------------------------------------------------------------
+  const IN_CHAT = 6;
+  const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--memq-tick-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7.5"/></svg>';
+  // The app's names for a language card's details (the card editor's fields).
+  const LANGUAGE_FIELDS = {
+    kind: 'Kind', language_code: 'Voice', pronunciation: 'Pronunciation', part_of_speech: 'Part of speech', forms: 'Forms',
+    example: 'Example', synonyms: 'Synonyms', antonyms: 'Antonyms', collocations: 'Collocations',
+  };
+  const state = {
+    phase: 'loading',   // loading | ready | failed | cancelled | current | changed
+    lesson: null,
+    cards: [],          // as drafted, still to save
+    ticked: new Set(),
+    expanded: false,
+    wantedFull: false,
+    saving: false,
+    error: '',
+    notice: '',         // cards that changed since the draft, and cannot be saved from it
+    saved: [],          // cards saved from here, as they now read
+  };
+  const has = (changes, key) => Object.prototype.hasOwnProperty.call(changes, key);
+  const termAfter = (card) => has(card.changes, 'term') ? card.changes.term : card.term;
+  const lessonCover = (lesson, size) => lessonArt({ id: lesson.id, mode: lesson.learning_mode, style: lesson.cover_style, picture: lesson.cover_url }, size);
+  const shown = (value) => Array.isArray(value) ? value.join(', ') : String(value ?? '');
+
+  function onResult(result) {
+    const data = result && result.structuredContent;
+    if (!data || !Array.isArray(data.cards) || !data.lesson) { state.phase = 'failed'; redraw(); return; }
+    state.lesson = data.lesson;
+    if (!data.cards.length) { state.phase = 'current'; redraw(); return; }
+    state.cards = data.cards;
+    state.ticked = new Set(data.cards.map((card) => card.id));
+    state.phase = 'ready';
+    redraw();
+    if (!state.wantedFull) stayInChat(redraw);
+    void recheck();
+  }
+
+  /** Does the card, as it is now, already read as drafted? */
+  function landed(card, now) {
+    const c = card.changes;
+    if (now.content_revision === card.content_revision) return false;
+    if (has(c, 'term') && now.term !== c.term) return false;
+    if (has(c, 'definition') && now.definition !== c.definition) return false;
+    if (has(c, 'explanation') && (now.explanation || null) !== (c.explanation || null)) return false;
+    if (has(c, 'language_data')) {
+      if (c.language_data === null) { if (now.language_data) return false; }
+      else for (const [key, value] of Object.entries(c.language_data)) {
+        if (JSON.stringify((now.language_data || {})[key] ?? null) !== JSON.stringify(value ?? null)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** The page can be drawn again later: what was saved since is taken off the
+   *  list, so nothing is offered to save twice. */
+  async function recheck() {
+    try {
+      const now = new Map();
+      let offset = 0;
+      for (let page = 0; page < 10 && offset !== null; page++) {
+        const answer = await callTool('list_cards', { lesson_id: state.lesson.id, limit: 100, offset });
+        for (const card of answer.cards || []) now.set(card.id, card);
+        offset = answer.next_offset ?? null;
+      }
+      if (state.saving) return;
+      const done = state.cards.filter((card) => now.has(card.id) && landed(card, now.get(card.id)));
+      if (!done.length) return;
+      state.cards = state.cards.filter((card) => !done.includes(card));
+      for (const card of done) state.ticked.delete(card.id);
+      if (!state.cards.length && !state.saved.length) state.phase = 'current';
+      redraw();
+    } catch { /* What the draft said stands. */ }
+  }
+
+  // ---- Saving -------------------------------------------------------------------
+  async function save() {
+    const chosen = state.cards.filter((card) => state.ticked.has(card.id));
+    if (!chosen.length || state.saving) return;
+    state.saving = true;
+    state.error = '';
+    redraw();
+    let answer = null;
+    try {
+      answer = await callTool('update_cards_with_practice', {
+        lesson_id: state.lesson.id,
+        cards: chosen.map((card) => ({ card_id: card.id, card_revision: card.content_revision, ...card.changes, questions: card.questions })),
+      });
+    } catch { /* Below, as nothing saved. */ }
+    state.saving = false;
+    const results = new Map(((answer && answer.results) || []).map((item) => [item.card_id, item]));
+    const saved = chosen.filter((card) => results.get(card.id) && results.get(card.id).saved);
+    // A card changed since the draft would be refused again: it leaves the list,
+    // and the person is told to ask for a new edit.
+    const changed = chosen.filter((card) => !saved.includes(card) && /changed since/.test((results.get(card.id) || {}).error || ''));
+    const failed = chosen.filter((card) => !saved.includes(card) && !changed.includes(card));
+    const left = state.cards.filter((card) => !chosen.includes(card)).length;
+    state.saved.push(...saved);
+    state.notice = changed.length ? `${changed.map(termAfter).join(', ')} changed since ${changed.length === 1 ? 'this edit was' : 'these edits were'} written. Ask again for new edits.` : '';
+    // Saving is the answer: what was left unticked was turned down. Only what
+    // failed stays, to try again.
+    state.cards = failed;
+    state.ticked = new Set(failed.map((card) => card.id));
+    if (!state.cards.length && !state.saved.length) state.phase = 'changed';
+    if (failed.length) {
+      state.error = !answer ? 'Couldn’t save these cards. Try again.' : `Couldn’t save ${failed.map(termAfter).join(', ')}. Try again.`;
+      // A failed answer may still have landed.
+      if (!answer) void recheck();
+    } else if (host.mode === 'fullscreen') await requestMode('inline');
+    redraw();
+    const parts = [];
+    if (saved.length) parts.push(`The person saved the edits to ${plural(saved.length, 'MemQ card', 'MemQ cards')} in "${state.lesson.name}", with their new questions: ${saved.map((card) => `"${termAfter(card)}"`).join(', ')}.${left ? ` ${plural(left, 'edit was', 'edits were')} left unticked and not saved.` : ''}`);
+    if (changed.length) parts.push(`${changed.map((card) => `"${termAfter(card)}"`).join(', ')} changed in MemQ after the edits were drafted, so ${changed.length === 1 ? 'its edit was' : 'their edits were'} not saved. Read ${changed.length === 1 ? 'it' : 'them'} again before proposing new edits.`);
+    if (parts.length) tellModel(parts.join(' '));
+  }
+
+  function toggleAll() {
+    const everything = state.cards.every((card) => state.ticked.has(card.id));
+    state.ticked = everything ? new Set() : new Set(state.cards.map((card) => card.id));
+    redraw();
+  }
+
+  async function openFull() {
+    state.wantedFull = true;
+    const offered = !Array.isArray(host.context.availableDisplayModes) || host.context.availableDisplayModes.includes('fullscreen');
+    if (offered && await requestMode('fullscreen') === 'fullscreen') { redraw(); return; }
+    state.expanded = true;
+    redraw();
+  }
+
+  // ---- Drawing -------------------------------------------------------------------
+  const app = document.getElementById('app');
+
+  function redraw() {
+    const done = state.saved.length && !state.cards.length;
+    app.replaceChildren(
+      done ? drawSaved()
+      : state.phase === 'ready' ? drawPicker(host.mode === 'fullscreen' || state.expanded)
+      : state.phase === 'loading' ? drawLoading()
+      : drawNote());
+    reportSize();
+  }
+
+  function drawLoading() {
+    return h('section', { class: 'view', 'aria-busy': 'true' }, h('span', { class: 'sr' }, 'Getting the cards ready'),
+      h('div', { class: 'skeleton' }), h('div', { class: 'skeleton short' }), h('div', { class: 'skeleton' }));
+  }
+
+  function drawNote() {
+    const text = state.phase === 'cancelled' ? 'Cancelled.' : state.phase === 'current' ? 'These cards are up to date.' : state.phase === 'changed' ? state.notice : 'Ask again to see these edits.';
+    return h('section', { class: 'view' }, h('p', { class: 'note' }, text));
+  }
+
+  /** A labelled line: what a field will read, or what it read, crossed out. */
+  const line = (label, text) => h('span', { class: 'line' }, h('span', { class: 'label' }, `${label} · `), text);
+
+  /** What changes on a card: the new wording, with the old crossed out under it. */
+  function changesOf(card) {
+    const c = card.changes;
+    const out = [h('span', { class: 'name' }, termAfter(card))];
+    if (has(c, 'term')) out.push(h('span', { class: 'was' }, card.term));
+    if (has(c, 'definition')) out.push(h('span', { class: 'about' }, c.definition), h('span', { class: 'was' }, card.definition));
+    if (has(c, 'explanation')) {
+      if (c.explanation) out.push(line('Explanation', c.explanation));
+      else if (card.explanation) out.push(line('Explanation', h('s', null, card.explanation)));
+    }
+    if (has(c, 'language_data')) {
+      if (c.language_data === null) out.push(h('span', { class: 'was' }, 'Language details'));
+      else for (const [key, value] of Object.entries(c.language_data)) {
+        if (LANGUAGE_FIELDS[key] && shown(value)) out.push(line(LANGUAGE_FIELDS[key], shown(value)));
+      }
+    }
+    return out;
+  }
+
+  function tile(card) {
+    const on = state.ticked.has(card.id);
+    const label = h('label', { class: on ? 'pick' : 'pick off' },
+      h('input', {
+        type: 'checkbox', checked: on,
+        onchange: (event) => {
+          if (event.target.checked) state.ticked.add(card.id); else state.ticked.delete(card.id);
+          // In place: redrawing would take the focus off the box just pressed.
+          label.className = event.target.checked ? 'pick' : 'pick off';
+          refresh();
+        },
+      }),
+      h('span', { class: 'box', svg: TICK }),
+      h('span', { class: 'text' }, ...changesOf(card)));
+    return label;
+  }
+
+  function saveButton() {
+    const n = state.cards.filter((card) => state.ticked.has(card.id)).length;
+    return h('button', { class: 'btn btn-primary', type: 'button', id: 'save', disabled: !n || state.saving, onclick: save },
+      state.saving ? 'Saving…' : n ? `Save ${plural(n, 'card', 'cards')}` : 'Nothing ticked');
+  }
+
+  /** What changes as boxes are ticked: the count on the button, and select all. */
+  function refresh() {
+    const button = document.getElementById('save');
+    if (button) button.replaceWith(saveButton());
+    const all = document.getElementById('all');
+    if (all) all.textContent = state.cards.every((card) => state.ticked.has(card.id)) ? 'Clear all' : 'Select all';
+  }
+
+  function head() {
+    return h('div', { class: 'head' }, lessonCover(state.lesson, 44), h('p', { class: 'lead' }, 'In ', h('b', null, state.lesson.name)));
+  }
+
+  function drawPicker(full) {
+    const cards = state.cards;
+    const more = !full && cards.length > IN_CHAT;
+    return h('section', { class: full ? 'view full' : 'view' },
+      head(),
+      full && cards.length > 1 && h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll },
+        cards.every((card) => state.ticked.has(card.id)) ? 'Clear all' : 'Select all')),
+      h('div', { class: full ? 'list grid' : 'grid' }, ...(more ? cards.slice(0, IN_CHAT) : cards).map(tile)),
+      h('div', { class: 'footer' },
+        state.notice && h('p', { class: 'note' }, state.notice),
+        state.error && h('p', { class: 'error', role: 'alert' }, state.error),
+        h('div', { class: 'actions' },
+          more && h('button', { class: 'btn btn-secondary', type: 'button', onclick: openFull }, `See all ${cards.length}`),
+          saveButton())));
+  }
+
+  function drawSaved() {
+    const saved = state.saved;
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' }, lessonCover(state.lesson, 44),
+        h('p', { class: 'lead' }, saved.length === 1 ? h('b', null, termAfter(saved[0])) : plural(saved.length, 'card', 'cards'),
+          ' saved in ', h('b', null, state.lesson.name), '.')),
+      state.notice && h('p', { class: 'note', style: 'margin-top:8px' }, state.notice));
+  }
+
+  startView({ onResult, onCancelled: () => { if (state.phase === 'loading') { state.phase = 'cancelled'; redraw(); } }, redraw });
+})();
+</script>
+</body>
+</html>

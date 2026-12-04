@@ -14,6 +14,7 @@ import { CHAT_DRAWS, CHAT_MODES, CHAT_QUOTA, CHAT_TOOLS, componentsFor, forcedTo
 import { MAX_TOOL_ROUNDS, runTurn, TurnFailed, type ModelEvent, type ModelRequest } from './chatRun.ts';
 import type { ChatEvent } from './chatStream.ts';
 import { CARDS_SHOWN, chatToolset, toResponsesTools, type ToolsetDeps } from './chatToolset.ts';
+import { ASK_KIND_FIRST, LESSON_KIND_RULE, LESSON_NAME_RULE } from './memqTools.ts';
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 
@@ -44,6 +45,19 @@ function deps(over: Partial<ToolsetDeps> = {}): ToolsetDeps & { drafted: Array<R
 const tool = (mode: 'create' | 'practice', name: string, d = deps()) => chatToolset(mode, d).find((t) => t.name === name)!;
 
 // ── the tables ───────────────────────────────────────────────────────────────
+
+Deno.test('a new lesson is named for what it teaches, with the same rule as MCP', () => {
+  const params = tool('create', 'draft_cards').parameters as { properties: { new_lesson: { properties: { name: { description: string } } } } };
+  const said = params.properties.new_lesson.properties.name.description;
+  assert(said.includes(LESSON_NAME_RULE) && /Never name it for where the cards came from/.test(LESSON_NAME_RULE), said);
+});
+
+Deno.test('the lesson type is asked about when unclear, with the same rule as MCP', () => {
+  const said = (tool('create', 'draft_cards').parameters as { properties: { learning_mode: { description: string } } }).properties.learning_mode.description;
+  assert(said.includes(LESSON_KIND_RULE), said);
+  assert(tool('create', 'draft_cards').description.startsWith(ASK_KIND_FIRST), 'draft_cards does not say to ask first');
+  assert(/ask them one short question/.test(LESSON_KIND_RULE) && /holds both/.test(LESSON_KIND_RULE) && /decide without asking/.test(LESSON_KIND_RULE), LESSON_KIND_RULE);
+});
 
 Deno.test('each line has two tools, and only the one that is its own door', () => {
   assert(CHAT_TOOLS.create.join(',') === 'list_cards,draft_cards', CHAT_TOOLS.create.join(','));

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes to lessons</title>
+<!--
+  New names, descriptions, deadlines or covers for some of the person's lessons, proposed by
+  the AI (draft_lesson_edits) and saved by the person (update_lessons). Each lesson
+  is a tile to tick, as the cards are in card-drafts: the same question, put the
+  same way. A tile shows the lesson as it will look, and only what changes on it.
+
+  Covers are drawn as the app draws them: its gradients, its symbols (taken from
+  the app's own icon art at build time), or the picture. A picture is in the
+  person's private storage and is shown through a signed link the draft made.
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+.due { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.pick.off .due { color: var(--color-text-tertiary); }
+.was { color: var(--color-text-tertiary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); text-decoration: line-through; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+
+  // @include lesson-cover.js
+  // @include deadline.js
+
+  // ---- State ---------------------------------------------------------------------
+  const IN_CHAT = 6;
+  const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--memq-tick-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7.5"/></svg>';
+  const state = {
+    phase: 'loading',   // loading | ready | failed | cancelled | current
+    lessons: [],        // as drafted, still to save
+    ticked: new Set(),
+    expanded: false,
+    wantedFull: false,
+    saving: false,
+    error: '',
+    saved: [],          // lessons saved from here, as they now look
+  };
+  const has = (changes, key) => Object.prototype.hasOwnProperty.call(changes, key);
+  /** The lesson as it will look once saved. */
+  function after(lesson) {
+    const c = lesson.changes;
+    return {
+      id: lesson.id, mode: lesson.learning_mode,
+      name: has(c, 'name') ? c.name : lesson.name,
+      style: has(c, 'cover_style') ? c.cover_style : has(c, 'cover_picture') ? null : lesson.cover_style,
+      picture: has(c, 'cover_picture') ? lesson.picture_url : has(c, 'cover_style') ? null : lesson.cover_url,
+    };
+  }
+
+  function onResult(result) {
+    const data = result && result.structuredContent;
+    if (!data || !Array.isArray(data.lessons)) { state.phase = 'failed'; redraw(); return; }
+    if (!data.lessons.length) { state.phase = 'current'; redraw(); return; }
+    state.lessons = data.lessons;
+    state.ticked = new Set(data.lessons.map((lesson) => lesson.id));
+    state.phase = 'ready';
+    redraw();
+    if (!state.wantedFull) stayInChat(redraw);
+    void recheck();
+  }
+
+  /** Does the lesson, as it is now, already read as drafted? */
+  function landed(lesson, now) {
+    const c = lesson.changes;
+    if (has(c, 'name') && now.name !== c.name) return false;
+    if (has(c, 'description') && (now.description || null) !== (c.description || null)) return false;
+    if (has(c, 'deadline') && (now.deadline ? new Date(now.deadline).getTime() : null) !== (c.deadline ? new Date(c.deadline).getTime() : null)) return false;
+    if (has(c, 'cover_style') && now.cover_style !== c.cover_style) return false;
+    if (has(c, 'cover_picture') && !(typeof now.cover_style === 'string' && now.cover_style.endsWith(`/${c.cover_picture}`))) return false;
+    return true;
+  }
+
+  /** The page can be drawn again later: what was saved since is taken off the
+   *  list, so nothing is offered to save twice. */
+  async function recheck() {
+    try {
+      const now = new Map();
+      let offset = 0;
+      for (let page = 0; page < 3 && offset !== null; page++) {
+        const answer = await callTool('list_lessons', { limit: 100, offset });
+        for (const lesson of answer.lessons || []) now.set(lesson.id, lesson);
+        offset = answer.next_offset ?? null;
+      }
+      if (state.saving) return;
+      const done = state.lessons.filter((lesson) => now.has(lesson.id) && landed(lesson, now.get(lesson.id)));
+      if (!done.length) return;
+      state.lessons = state.lessons.filter((lesson) => !done.includes(lesson));
+      for (const lesson of done) state.ticked.delete(lesson.id);
+      if (!state.lessons.length && !state.saved.length) state.phase = 'current';
+      redraw();
+    } catch { /* What the draft said stands. */ }
+  }
+
+  // ---- Saving -------------------------------------------------------------------
+  async function save() {
+    const chosen = state.lessons.filter((lesson) => state.ticked.has(lesson.id));
+    if (!chosen.length || state.saving) return;
+    state.saving = true;
+    state.error = '';
+    redraw();
+    let answer = null;
+    try {
+      answer = await callTool('update_lessons', { lessons: chosen.map((lesson) => ({ lesson_id: lesson.id, ...lesson.changes })) });
+    } catch { /* Below, as nothing saved. */ }
+    state.saving = false;
+    const results = new Map(((answer && answer.results) || []).map((item) => [item.lesson_id, item]));
+    const saved = chosen.filter((lesson) => results.get(lesson.id) && results.get(lesson.id).saved);
+    const failed = chosen.filter((lesson) => !saved.includes(lesson));
+    const left = state.lessons.filter((lesson) => !chosen.includes(lesson)).length;
+    state.saved.push(...saved.map(after));
+    // Saving is the answer: what was left unticked was turned down. Only what
+    // failed stays, to try again.
+    state.lessons = failed;
+    state.ticked = new Set(failed.map((lesson) => lesson.id));
+    if (failed.length) {
+      state.error = answer
+        ? `Couldn’t save ${failed.map((lesson) => after(lesson).name).join(', ')}. Try again.`
+        : 'Couldn’t save these lessons. Try again.';
+      // A failed answer may still have landed.
+      if (!answer) void recheck();
+    } else if (host.mode === 'fullscreen') await requestMode('inline');
+    redraw();
+    if (saved.length) {
+      tellModel(`The person saved the changes to ${plural(saved.length, 'MemQ lesson', 'MemQ lessons')}: ${saved.map((lesson) => `"${after(lesson).name}"`).join(', ')}.${left ? ` ${plural(left, 'lesson was', 'lessons were')} left unticked and not changed.` : ''}`);
+    }
+  }
+
+  function toggleAll() {
+    const everything = state.lessons.every((lesson) => state.ticked.has(lesson.id));
+    state.ticked = everything ? new Set() : new Set(state.lessons.map((lesson) => lesson.id));
+    redraw();
+  }
+
+  async function openFull() {
+    state.wantedFull = true;
+    const offered = !Array.isArray(host.context.availableDisplayModes) || host.context.availableDisplayModes.includes('fullscreen');
+    if (offered && await requestMode('fullscreen') === 'fullscreen') { redraw(); return; }
+    state.expanded = true;
+    redraw();
+  }
+
+  // ---- Drawing -------------------------------------------------------------------
+  const app = document.getElementById('app');
+
+  function redraw() {
+    const done = state.saved.length && !state.lessons.length;
+    app.replaceChildren(
+      done ? drawSaved()
+      : state.phase === 'ready' ? drawPicker(host.mode === 'fullscreen' || state.expanded)
+      : state.phase === 'loading' ? drawLoading()
+      : drawNote());
+    reportSize();
+  }
+
+  function drawLoading() {
+    return h('section', { class: 'view', 'aria-busy': 'true' }, h('span', { class: 'sr' }, 'Getting the lessons ready'),
+      h('div', { class: 'skeleton' }), h('div', { class: 'skeleton short' }), h('div', { class: 'skeleton' }));
+  }
+
+  function drawNote() {
+    const text = state.phase === 'cancelled' ? 'Cancelled.' : state.phase === 'current' ? 'These lessons are up to date.' : 'Ask again to see these changes.';
+    return h('section', { class: 'view' }, h('p', { class: 'note' }, text));
+  }
+
+  /** One lesson to tick: as it will look, and what it was where that changes. */
+  function tile(lesson) {
+    const on = state.ticked.has(lesson.id);
+    const next = after(lesson);
+    const c = lesson.changes;
+    const label = h('label', { class: on ? 'pick' : 'pick off' },
+      h('input', {
+        type: 'checkbox', checked: on,
+        onchange: (event) => {
+          if (event.target.checked) state.ticked.add(lesson.id); else state.ticked.delete(lesson.id);
+          // In place: redrawing would take the focus off the box just pressed.
+          label.className = event.target.checked ? 'pick' : 'pick off';
+          refresh();
+        },
+      }),
+      h('span', { class: 'box', svg: TICK }),
+      lessonArt(next, 56),
+      h('span', { class: 'text' },
+        h('span', { class: 'name' }, next.name),
+        has(c, 'name') && h('span', { class: 'was' }, lesson.name),
+        has(c, 'description') && (c.description
+          ? h('span', { class: 'about' }, c.description)
+          : lesson.description && h('span', { class: 'was' }, lesson.description)),
+        has(c, 'deadline') && h('span', { class: 'due' }, dueLine(c.deadline)),
+        has(c, 'deadline') && lesson.deadline && h('span', { class: 'was' }, dueLine(lesson.deadline))));
+    return label;
+  }
+
+  function saveButton() {
+    const n = state.lessons.filter((lesson) => state.ticked.has(lesson.id)).length;
+    return h('button', { class: 'btn btn-primary', type: 'button', id: 'save', disabled: !n || state.saving, onclick: save },
+      state.saving ? 'Saving…' : n ? `Save ${plural(n, 'lesson', 'lessons')}` : 'Nothing ticked');
+  }
+
+  /** What changes as boxes are ticked: the count on the button, and select all. */
+  function refresh() {
+    const button = document.getElementById('save');
+    if (button) button.replaceWith(saveButton());
+    const all = document.getElementById('all');
+    if (all) all.textContent = state.lessons.every((lesson) => state.ticked.has(lesson.id)) ? 'Clear all' : 'Select all';
+  }
+
+  function drawPicker(full) {
+    const lessons = state.lessons;
+    const more = !full && lessons.length > IN_CHAT;
+    return h('section', { class: full ? 'view full' : 'view' },
+      full && lessons.length > 1 && h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll },
+        lessons.every((lesson) => state.ticked.has(lesson.id)) ? 'Clear all' : 'Select all')),
+      h('div', { class: full ? 'list grid' : 'grid' }, ...(more ? lessons.slice(0, IN_CHAT) : lessons).map(tile)),
+      h('div', { class: 'footer' },
+        state.error && h('p', { class: 'error', role: 'alert' }, state.error),
+        h('div', { class: 'actions' },
+          more && h('button', { class: 'btn btn-secondary', type: 'button', onclick: openFull }, `See all ${lessons.length}`),
+          saveButton())));
+  }
+
+  function drawSaved() {
+    const saved = state.saved;
+    const shown = saved.slice(0, 5);
+    return h('section', { class: 'view' },
+      h('div', { class: 'head', style: 'margin-bottom:0' },
+        h('span', { class: 'stack' }, ...shown.map((lesson) => lessonArt(lesson, 44))),
+        h('p', { class: 'lead' }, saved.length === 1 ? [h('b', null, saved[0].name), ' saved.'] : `${plural(saved.length, 'lesson', 'lessons')} saved.`)));
+  }
+
+  startView({ onResult, onCancelled: () => { if (state.phase === 'loading') { state.phase = 'cancelled'; redraw(); } }, redraw });
+})();
+</script>
+</body>
+</html>

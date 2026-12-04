@@ -34,6 +34,10 @@ export const draftLessonInput = z.object({
   topic: z.string().trim().min(1).max(TOPIC_MAX),
   learning_mode: z.enum(['knowledge', 'language']).default('knowledge'),
   card_count: z.number().int().min(1).max(50).optional(),
+  /** The language the cards are explained in, by name. The chat knows it — the
+   *  language the person writes in, or the one they asked for — and the
+   *  generator, which is handed only a topic, does not. */
+  explain_in: z.string().trim().min(2).max(40).optional(),
 }).strict();
 
 export type DraftLessonArgs = z.output<typeof draftLessonInput>;
@@ -93,9 +97,15 @@ export async function draftLesson(args: DraftLessonArgs, ctx: DraftContext): Pro
   const mode = args.learning_mode;
   // The generators take free text and decide the count themselves, so a requested
   // number can only be asked for, not set.
-  const content = args.card_count
+  const counted = args.card_count
     ? `${args.topic}\n\n(About ${args.card_count} cards.)`
     : args.topic;
+  // The language generator takes the language as a field of its own and has a
+  // rule for it (vocabPrompt.ts). The knowledge one reads its request for "the
+  // explicitly requested language", so there it is said in the request.
+  const content = args.explain_in && mode === 'knowledge'
+    ? `${counted}\n\n(Write the definitions and explanations in ${args.explain_in}.)`
+    : counted;
 
   const signed = ctx.internal ? await ctx.internal().catch(() => null) : null;
   const response = await ctx.fetch(`${ctx.functionsUrl}/${generatorFor(mode)}`, {
@@ -104,7 +114,10 @@ export async function draftLesson(args: DraftLessonArgs, ctx: DraftContext): Pro
       'Content-Type': 'application/json', Authorization: ctx.authorization,
       ...(signed ? { 'x-memq-internal': signed } : {}),
     },
-    body: JSON.stringify({ type: args.topic.length > PASSAGE_FROM ? 'text' : 'topic', content }),
+    body: JSON.stringify({
+      type: args.topic.length > PASSAGE_FROM ? 'text' : 'topic', content,
+      ...(args.explain_in && mode === 'language' ? { explain_in: args.explain_in } : {}),
+    }),
   });
 
   if (!response.ok) {

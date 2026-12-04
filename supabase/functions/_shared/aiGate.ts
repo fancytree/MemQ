@@ -72,6 +72,16 @@ export const ALLOWANCES = {
     pro: { limit: 2000, period: 'day' },
     refusal: 'Answers are being marked by their words for the rest of today.',
   },
+  /** Recording a word in a neural voice (speak). Counted once per word that has
+   *  never been recorded for anyone — playing one costs nothing — so a person
+   *  only meets this by adding hundreds of new cards in a day, and then hears
+   *  the phone's own voice for the rest of it. */
+  speech: {
+    feature: 'speech',
+    free: { limit: 300, period: 'day' },
+    pro: { limit: 1500, period: 'day' },
+    refusal: 'New words are being read by your phone’s own voice for the rest of today.',
+  },
   /** Reading a PDF. The dearest thing here, and it scales with the document. */
   pdfProcess: { feature: 'pdf_process', credits: 10 },
   /**

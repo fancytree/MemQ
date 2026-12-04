@@ -78,7 +78,7 @@ export async function exchangeUpstream(
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', apikey: config.publicKey },
       body: params, redirect: 'manual',
     });
-  } catch (error) { console.error(JSON.stringify({ event: 'upstream_token_fetch_failed', type: error instanceof Error ? error.name : 'unknown' })); throw new UpstreamAuthError('temporarily_unavailable'); }
+  } catch { console.error(JSON.stringify({ event: 'upstream_token_fetch_failed' })); throw new UpstreamAuthError('temporarily_unavailable'); }
   if (!response.ok) {
     // Only treat an explicit OAuth invalid_grant as revocation. Other 4xx responses
     // can be configuration errors and should not destroy an existing grant.

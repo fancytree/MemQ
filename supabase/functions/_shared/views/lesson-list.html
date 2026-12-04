@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your lessons</title>
+<!--
+  The person's lessons, all of them or the ones the AI picked (show_lessons),
+  drawn as the app's library draws them: cover, name, description, how many cards
+  and any deadline. Progress is not shown: MemQ's connection reads lessons, cards
+  and questions, never what the person has learned.
+
+  Pressing a lesson opens it here. Ticking lessons brings up editing, merging
+  and deleting, done here after a confirmation; new lessons and new covers are
+  asked of the AI in the chat (shared/lessons-app.js).
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+/* @include browse.css */
+/* @include deadline.css */
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+  // @include lesson-cover.js
+  // @include deadline.js
+  // @include browse.js
+  // @include lessons-app.js
+
+  startLessons('list');
+})();
+</script>
+</body>
+</html>

@@ -24,6 +24,20 @@
         "8097"
       ],
       "port": 8097
+    },
+    {
+      "name": "mcp-views",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4392",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "."
+      ],
+      "port": 4392
     }
   ]
 }

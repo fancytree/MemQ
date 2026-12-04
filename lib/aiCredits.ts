@@ -82,8 +82,8 @@ export function creditsLabel(credits: Credits): string {
 }
 
 /* ── The record of what was used ───────────────────────────────────────────────
- * For the credits page (app/credits.tsx): each use this month, newest first, in
- * words a person would use for it and with what it took. */
+ * For the credits page (app/credits.tsx): each use, newest first, month by month,
+ * in words a person would use for it and with what it took. */
 
 /** What each use is called on the page. */
 export const CREDIT_NAME: Readonly<Record<string, string>> = {
@@ -94,8 +94,8 @@ export const CREDIT_NAME: Readonly<Record<string, string>> = {
   pdf_process: 'PDF read',
 };
 
-/** What everything costs, for the page that explains it: one line each, the
- *  two chat lines being one thing to the person. */
+/** What everything costs, for the note that explains a month's total: one line
+ *  each, the two chat lines being one thing to the person. */
 export const CREDIT_PRICES: readonly { name: string; cost: number }[] = [
   { name: 'A chat message', cost: CREDIT_COST.ai_chat },
   { name: 'A card written or rewritten', cost: CREDIT_COST.card_fill },
@@ -132,4 +132,57 @@ export function creditHistory(rows: readonly CreditUse[], now: Date = new Date()
       const time = `${hour}:${String(at.getMinutes()).padStart(2, '0')} ${at.getHours() < 12 ? 'AM' : 'PM'}`;
       return { id: row.id, name: CREDIT_NAME[row.feature], cost: CREDIT_COST[row.feature], when: `${day} ${time}` };
     });
+}
+
+/** How many months back the credits page lists, this one included. */
+export const CREDIT_HISTORY_MONTHS = 6;
+
+/** Where the page's record starts: the first of the month, in UTC like the
+ *  count, `months - 1` months before this one. */
+export function creditHistoryStart(now: Date = new Date(), months = CREDIT_HISTORY_MONTHS): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1)).toISOString();
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+export type CreditMonth = { key: string; title: string; total: number; entries: CreditEntry[] };
+
+const monthKey = (at: Date) => `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, '0')}`;
+
+/**
+ * The record as months, newest first, each with what it took in all.
+ *
+ * A month is the month the allowance is counted over — UTC, as on the server —
+ * so this month's total is the same number the card above it has used. This
+ * month is always there, used or not, so the page always has a place to say
+ * nothing has been used yet.
+ *
+ * `cut` says the rows stopped at the fetch's limit rather than at the start of
+ * the record. The oldest month may then be missing some of its uses, and a
+ * total that is short is worse than no month at all, so it is left off.
+ */
+export function creditMonths(rows: readonly CreditUse[], now: Date = new Date(), cut = false): CreditMonth[] {
+  const current = monthKey(now);
+  const groups = new Map<string, CreditUse[]>([[current, []]]);
+  for (const row of rows) {
+    const at = Date.parse(row.created_at);
+    if (Number.isNaN(at)) continue;
+    const key = monthKey(new Date(at));
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  let keys = [...groups.keys()].sort().reverse();
+  if (cut && keys.length > 1) keys = keys.slice(0, -1);
+  return keys.map((key) => {
+    const [year, month] = key.split('-').map(Number);
+    const entries = creditHistory(groups.get(key) ?? [], now);
+    return {
+      key,
+      title: year === now.getUTCFullYear() ? MONTH_NAMES[month - 1] : `${MONTH_NAMES[month - 1]} ${year}`,
+      total: entries.reduce((sum, entry) => sum + entry.cost, 0),
+      entries,
+    };
+  });
 }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson</title>
+<!--
+  One of the person's lessons with its cards (show_lesson), drawn as the app draws
+  them, with the way back to all of them.
+
+  Editing the lesson (its name, description and deadline) and deleting it, and moving or deleting ticked cards, are done
+  here after a confirmation; adding cards and editing them are asked of the AI in
+  the chat, as it writes their questions (shared/lessons-app.js).
+-->
+<style>
+/* @include view.css */
+/* @include picker.css */
+/* @include browse.css */
+/* @include deadline.css */
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+  'use strict';
+  // @include view.js
+  // @include cover-glyphs.js
+  // @include lesson-cover.js
+  // @include deadline.js
+  // @include browse.js
+  // @include lessons-app.js
+
+  startLessons('lesson');
+})();
+</script>
+</body>
+</html>

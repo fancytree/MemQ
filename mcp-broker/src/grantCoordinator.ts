@@ -2,10 +2,12 @@ import { DurableObject } from 'cloudflare:workers';
 import { abandonRefresh, beginRefresh, finishRefresh, pendingExpired, permitsRequest, requireReconnect, revokeGrant, type GrantState } from './grantState.js';
 
 /**
- * Prototype only: callers must encrypt and authenticate sessions before RPC.
- * This object is not bound to the broker until every OAuth path is coordinated.
+ * One per connection: the strongly consistent record of whether it may be used.
+ * Production runs every OAuth path through it (BROKER_COORDINATED). Callers must
+ * encrypt and authenticate sessions before RPC; it never sees a raw credential.
  */
-type RecordValue = { state: GrantState; sealedSession: string | null; clientId?: string; pendingExpiresAt?: number; grantCleanupAt?: number; refreshBounds?: { expires: number; retained: number } };
+type RecordValue = { state: GrantState; sealedSession: string | null; clientId?: string; pendingExpiresAt?: number; grantCleanupAt?: number; refreshDeadline?: number; refreshBounds?: { expires: number; retained: number }; boundRefresh?: boolean; currentRefreshDigest?: string };
+const REFRESH_TIMEOUT_MS = 2 * 60_000;
 export class GrantCoordinator extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -25,11 +27,22 @@ export class GrantCoordinator extends DurableObject {
     this.ctx.storage.sql.exec('INSERT INTO grant_state (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value', JSON.stringify(record));
   }
 
+  /** A timed-out exchange may already have rotated upstream credentials. */
+  private expireInterruptedRefresh(record: RecordValue | null): RecordValue | null {
+    if (!record || (record.state.status !== 'refreshing' && record.state.status !== 'issuing')) return record;
+    if (typeof record.refreshDeadline === 'number' && record.refreshDeadline > Date.now()) return record;
+    const state = requireReconnect(record.state, record.state.owner);
+    if (!state) return record;
+    const expired = { ...record, state, sealedSession: null, refreshDeadline: undefined };
+    this.write(expired);
+    return expired;
+  }
+
   // Callers must authenticate and bind the grant identity before invoking RPC.
-  async initialize(owner: string, sealedSession: string, clientId?: string, pending = false): Promise<boolean> {
+  async initialize(owner: string, sealedSession: string, clientId?: string, pending = false, boundRefresh = false): Promise<boolean> {
     if (!owner || !sealedSession || this.read() || (clientId !== undefined && (!clientId || clientId.length > 2048)) || (pending && !clientId)) return false;
     const pendingExpiresAt = pending ? Date.now() + 10 * 60_000 : undefined;
-    this.write({ state: { status: pending ? 'pending' : 'active', owner, generation: 0 }, sealedSession, clientId, pendingExpiresAt });
+    this.write({ state: { status: pending ? 'pending' : 'active', owner, generation: 0 }, sealedSession, clientId, pendingExpiresAt, boundRefresh });
     if (pendingExpiresAt) {
       try { await this.ctx.storage.setAlarm(pendingExpiresAt); }
       catch { this.revoke(owner); return false; }
@@ -47,9 +60,11 @@ export class GrantCoordinator extends DurableObject {
   }
 
   async alarm(): Promise<void> {
-    const record = this.read();
+    const record = this.expireInterruptedRefresh(this.read());
     if (!record || record.state.status === 'revoked') return;
-    const deadline = record.state.status === 'pending' ? record.pendingExpiresAt : (record.grantCleanupAt ?? record.pendingExpiresAt);
+    const cleanup = record.state.status === 'pending' ? record.pendingExpiresAt : (record.grantCleanupAt ?? record.pendingExpiresAt);
+    const deadline = (record.state.status === 'refreshing' || record.state.status === 'issuing') && typeof record.refreshDeadline === 'number'
+      ? Math.min(record.refreshDeadline, cleanup ?? record.refreshDeadline) : cleanup;
     if (typeof deadline !== 'number' || !Number.isFinite(deadline) || deadline <= Date.now()) {
       this.revoke(record.state.owner);
       return;
@@ -59,13 +74,14 @@ export class GrantCoordinator extends DurableObject {
 
   /** Record only hashes of tokens just issued by the verified provider. */
   async registerIssuedTokens(owner: string, tokens: { digest: string; expires: number; retained: number; kind: 'access' | 'refresh' }[]): Promise<boolean> {
-    const record = this.read();
+    const record = this.expireInterruptedRefresh(this.read());
     const now = Date.now();
-    if (!record || !record.clientId || !permitsRequest(record.state, owner) || tokens.length < 1 || tokens.length > 2 ||
+    if (!record || !record.clientId || record.state.owner !== owner || !(permitsRequest(record.state, owner) || (record.boundRefresh && record.state.status === 'issuing')) || tokens.length < 1 || tokens.length > 2 ||
         tokens[0].kind !== 'access' || (tokens.length === 2 && tokens[1].kind !== 'refresh') ||
         tokens.some(token => !/^[a-f0-9]{64}$/.test(token.digest) || !Number.isSafeInteger(token.expires) || !Number.isSafeInteger(token.retained) || token.expires <= now || token.retained < token.expires || token.retained > now + 31 * 86400_000) ||
         new Set(tokens.map(token => token.digest)).size !== tokens.length) return false;
     const refresh = tokens[1];
+    if (record.boundRefresh && (!refresh || (record.state.status === 'active' && record.currentRefreshDigest))) return false;
     const bounds = refresh && (record.refreshBounds || { expires: refresh.expires, retained: refresh.retained });
     if (bounds && (bounds.expires <= now || bounds.retained < bounds.expires)) return false;
     const grantCleanupAt = Math.max(record.grantCleanupAt || 0, tokens[0].retained, bounds?.retained || 0);
@@ -75,11 +91,13 @@ export class GrantCoordinator extends DurableObject {
       else {
         this.ctx.storage.sql.exec('INSERT OR REPLACE INTO issued_tokens (digest, expires, retained) VALUES (?, ?, ?), (?, ?, ?)', tokens[0].digest, tokens[0].expires, tokens[0].retained, refresh.digest, bounds.expires, bounds.retained);
       }
-      this.write({ ...record, pendingExpiresAt: undefined, grantCleanupAt, ...(bounds ? { refreshBounds: bounds } : {}) });
+      const nextState: GrantState = record.boundRefresh && record.state.status === 'issuing' ? { status: 'active', owner, generation: record.state.generation } : record.state;
+      this.write({ ...record, state: nextState, pendingExpiresAt: undefined, refreshDeadline: undefined, grantCleanupAt, ...(bounds ? { refreshBounds: bounds } : {}), ...(record.boundRefresh && refresh ? { currentRefreshDigest: refresh.digest } : {}) });
     });
     try { await this.ctx.storage.setAlarm(grantCleanupAt); }
     catch { this.revoke(owner); return false; }
-    return true;
+    const current = this.read();
+    return !!current && permitsRequest(current.state, owner) && (!record.boundRefresh || current.currentRefreshDigest === refresh?.digest);
   }
 
   /** Check only a hash, bound to the verified owner and client. */
@@ -97,6 +115,21 @@ export class GrantCoordinator extends DurableObject {
   allows(owner: string): boolean {
     const record = this.read();
     return record !== null && permitsRequest(record.state, owner);
+  }
+
+  /** KV listings can be stale; expose only coordinator-confirmed grant state. */
+  listingState(owner: string): 'active' | 'pending' | 'refreshing' | 'reconnect' | 'revoked' | 'unknown' {
+    const record = this.expireInterruptedRefresh(this.read());
+    if (!record || record.state.owner !== owner) return 'unknown';
+    if (record.state.status === 'revoked') return 'revoked';
+    if (pendingExpired(record.state, record.pendingExpiresAt, Date.now())) {
+      this.revoke(owner);
+      return 'revoked';
+    }
+    if (record.state.status === 'refreshing') return 'refreshing';
+    if (record.state.status === 'issuing') return 'reconnect';
+    if (record.state.status === 'pending' || record.state.status === 'active' || record.state.status === 'reconnect') return record.state.status;
+    return 'unknown';
   }
 
   /** Internal RPC only; the calling Worker must first verify the bearer token. */
@@ -121,19 +154,39 @@ export class GrantCoordinator extends DurableObject {
     return this.ctx.storage.sql.exec('SELECT digest FROM pending_revocations WHERE digest = ? AND owner = ? AND client = ? AND expires > ?', digest, owner, client, Date.now()).toArray().length === 1;
   }
 
-  startRefresh(owner: string, operation: string): string | null {
+  async startRefresh(owner: string, operation: string): Promise<string | null> {
     const record = this.read();
     const next = record && beginRefresh(record.state, owner, operation);
     if (!next || !record?.sealedSession) return null;
-    this.write({ ...record, state: next });
-    return record.sealedSession;
+    const refreshDeadline = Date.now() + REFRESH_TIMEOUT_MS;
+    this.write({ ...record, state: next, refreshDeadline });
+    try { await this.ctx.storage.setAlarm(Math.min(refreshDeadline, record.grantCleanupAt ?? record.pendingExpiresAt ?? refreshDeadline)); }
+    catch { this.failRefresh(owner, operation); return null; }
+    // Another RPC may revoke the grant while the alarm write is in flight.
+    const current = this.expireInterruptedRefresh(this.read());
+    return current?.state.status === 'refreshing' && current.state.owner === owner && current.state.operation === operation ? current.sealedSession : null;
+  }
+
+  /** Only the current verified client refresh token may start a rotation. */
+  async startBoundRefresh(owner: string, client: string, operation: string, digest: string): Promise<string | null> {
+    const record = this.read();
+    if (!record?.boundRefresh || record.clientId !== client || record.currentRefreshDigest !== digest || !/^[a-f0-9]{64}$/.test(digest)) return null;
+    return this.startRefresh(owner, operation);
+  }
+
+  /** Remain fail-closed until the provider's new tokens are durably registered. */
+  completeBoundRefresh(owner: string, operation: string, sealedSession: string): boolean {
+    const record = this.expireInterruptedRefresh(this.read());
+    if (!record?.boundRefresh || record.state.owner !== owner || record.state.status !== 'refreshing' || record.state.operation !== operation || !sealedSession) return false;
+    this.write({ ...record, state: { status: 'issuing', owner, generation: record.state.generation + 1, operation }, sealedSession });
+    return true;
   }
 
   completeRefresh(owner: string, operation: string, sealedSession: string): boolean {
-    const record = this.read();
+    const record = this.expireInterruptedRefresh(this.read());
     const next = record && finishRefresh(record.state, owner, operation);
     if (!next || !sealedSession) return false;
-    this.write({ ...record, state: next, sealedSession });
+    this.write({ ...record, state: next, sealedSession, refreshDeadline: undefined });
     return true;
   }
 
@@ -141,7 +194,7 @@ export class GrantCoordinator extends DurableObject {
     const record = this.read();
     const next = record && abandonRefresh(record.state, owner, operation);
     if (!next) return false;
-    this.write({ ...record, state: next, sealedSession: null });
+    this.write({ ...record, state: next, sealedSession: null, refreshDeadline: undefined });
     return true;
   }
 

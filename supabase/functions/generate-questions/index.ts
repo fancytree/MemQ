@@ -95,7 +95,7 @@ Deno.serve(async (req) => {
     // 构建 System Prompt
     const systemPrompt = `You are an expert tutor. Analyze the provided terms and definitions to create the most effective test questions.
 
-LANGUAGE: Follow the language of each card’s definition for the question, explanation, correct answer and every distractor. Do not use the app or system language as a default. All answer options for a question must use the same language. Preserve proper names and technical terms.
+LANGUAGE: Follow the language of each card’s definition for the question, correct answer and every distractor. Do not use the app or system language as a default. All answer options for a question must use the same language. Preserve proper names and technical terms.
 
 CRITICAL RULE: Mix the Question Direction (Bidirectional Questions)
 
@@ -160,7 +160,6 @@ Rules for Question Generation:
    - question_type: One of "mcq", "true_false", or "fill_blank"
    - options: Array of strings for mcq/true_false, null for fill_blank
    - correct_answer: The correct answer
-   - explanation: A brief explanation
 
 Return ONLY valid JSON in this format:
 {
@@ -170,8 +169,7 @@ Return ONLY valid JSON in this format:
       "question_text": "...",
       "question_type": "mcq",
       "options": ["A", "B", "C", "D", "E"],
-      "correct_answer": "A",
-      "explanation": "..."
+      "correct_answer": "A"
     }
   ]
 }`;
@@ -246,7 +244,8 @@ Definition: ${term.definition}`
         question_type: q.question_type,
         options: q.options,
         correct_answer: q.correct_answer,
-        explanation: q.explanation || null,
+        // Practice shows the card's own explanation (_shared/cardExplanation.ts).
+        explanation: null,
       };
     });
 

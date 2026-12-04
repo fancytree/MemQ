@@ -13,7 +13,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_daily_progress TO authentica
 DO $$
 DECLARE name text;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['profiles', 'ai_usage', 'chat_threads', 'chat_messages'] LOOP
+  FOREACH name IN ARRAY ARRAY['profiles', 'ai_usage', 'chat_threads', 'chat_messages', 'review_events'] LOOP
     EXECUTE format('CREATE TABLE public.%I (user_id uuid NOT NULL, value int NOT NULL)', name);
     EXECUTE format('ALTER TABLE public.%I OWNER TO postgres', name);
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', name);

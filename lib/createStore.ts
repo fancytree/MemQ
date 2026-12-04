@@ -3,6 +3,8 @@
  * Cleared automatically after the lesson is created.
  */
 
+import { clipLessonDescription, clipLessonName } from './lessonName.ts';
+
 export interface PendingTerm {
   term: string;
   definition: string;
@@ -16,6 +18,7 @@ export interface PendingTerm {
 let pending: PendingTerm[] | null = null;
 let pendingLearningMode: 'language' | 'knowledge' = 'knowledge';
 let pendingSource = '';
+let pendingLesson: { name: string; description: string } | null = null;
 
 export function setPendingTerms(
   terms: PendingTerm[],
@@ -24,14 +27,28 @@ export function setPendingTerms(
    *  the file they picked. The naming screen opens with this already worked into a
    *  title, so they are editing a suggestion instead of starting from an empty box. */
   source = '',
+  /** The title and description the person's own AI wrote for these cards, when
+   *  they came as its reply. Those sum up the cards, so they are used as they
+   *  are, ahead of anything worked out from `source`. */
+  lesson?: { name?: string; description?: string },
 ) {
   pending = terms;
   pendingLearningMode = learningMode;
   pendingSource = source;
+  pendingLesson = lesson?.name ? {
+    name: clipLessonName(lesson.name),
+    description: lesson.description ? clipLessonDescription(lesson.description) : '',
+  } : null;
 }
 
 export function getPendingLearningMode() { return pendingLearningMode; }
 export function getPendingSource() { return pendingSource; }
+
+/** The lesson the naming screen opens with: the AI's own title, or one read out
+ *  of what the cards were made from. */
+export function suggestedLesson(): { name: string; description: string } {
+  return pendingLesson ?? lessonFromSource(pendingSource);
+}
 
 /** A lesson title and description read out of whatever the cards were made from.
  *
@@ -65,7 +82,9 @@ export function lessonFromSource(source: string): { name: string; description: s
   name = name.replace(/[\s.,;:!?。，、；：！？]+$/, '').trim();
   name = name.charAt(0).toUpperCase() + name.slice(1);
 
-  const description = text.length > name.length ? text.slice(0, 240).trim() : '';
+  name = clipLessonName(name);
+
+  const description = text.length > name.length ? clipLessonDescription(text) : '';
   return { name, description };
 }
 
@@ -77,4 +96,5 @@ export function clearPendingTerms() {
   pending = null;
   pendingLearningMode = 'knowledge';
   pendingSource = '';
+  pendingLesson = null;
 }

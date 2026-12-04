@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // The default environment is local development and stays switched off.
   "name": "memq-mcp-broker-local",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-13",
@@ -13,5 +14,65 @@
     "BROKER_ORIGIN": "http://127.0.0.1:8787",
     "SUPABASE_OAUTH_CLIENT_ID": "local-unconfigured",
     "SUPABASE_ANON_KEY": "local-unconfigured"
+  },
+  "env": {
+    // A throwaway copy of production for verification, on workers.dev. Its database
+    // and sign-in page are passed at deploy time (--var), since they are throwaway too.
+    "staging": {
+      "name": "memq-mcp-broker-staging",
+      "workers_dev": true,
+      "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+      "observability": { "enabled": true },
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "a2f0c0904cf34334973180fa9b7028bb" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "GRANT_COORDINATORS", "class_name": "GrantCoordinator" },
+          { "name": "CONNECTION_INDEX", "class_name": "ConnectionIndex" }
+        ]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GrantCoordinator", "ConnectionIndex"] }],
+      "vars": {
+        "BROKER_ENABLED": "false",
+        "BROKER_COORDINATED": "true",
+        "BROKER_ORIGIN": "https://unset.invalid",
+        "SUPABASE_URL": "https://unset.invalid",
+        "SUPABASE_ANON_KEY": "local-unconfigured",
+        "SUPABASE_OAUTH_CLIENT_ID": "local-unconfigured",
+        "APP_WEB_ORIGIN": ""
+      }
+    },
+    // The coordinated broker at memq-mcp.riverstudio.cc: `wrangler deploy --env production`.
+    // Before the first deploy (docs/mcp/production-broker.zh-CN.md):
+    //   - `wrangler secret put SESSION_ENCRYPTION_KEY --env production`.
+    // It refuses to start until all of them are real (src/runtime.ts).
+    "production": {
+      "name": "memq-mcp-broker",
+      "workers_dev": false,
+      "routes": [{ "pattern": "memq-mcp.riverstudio.cc", "custom_domain": true }],
+      // Outbound requests may only reach the public internet: the broker fetches
+      // client metadata and cover pictures from addresses it is given.
+      "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+      "observability": { "enabled": true },
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "55f3e0ed20334276bf495ce44899fa9f" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "GRANT_COORDINATORS", "class_name": "GrantCoordinator" },
+          { "name": "CONNECTION_INDEX", "class_name": "ConnectionIndex" }
+        ]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GrantCoordinator", "ConnectionIndex"] }],
+      "vars": {
+        "BROKER_ENABLED": "true",
+        "BROKER_COORDINATED": "true",
+        "BROKER_ORIGIN": "https://memq-mcp.riverstudio.cc",
+        "SUPABASE_URL": "https://sbwkwfqjpbwmacmrprwn.supabase.co",
+        // The same publishable key the app ships with (lib/supabase.ts).
+        "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNid2t3ZnFqcGJ3bWFjbXJwcnduIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ5OTYyNTQsImV4cCI6MjA4MDU3MjI1NH0.qfYwvgx0lphtX7_QDIOcgcbHRUtfM12UMNy0MmQr-mw",
+        // "MemQ for AI apps" in Supabase (Authentication > OAuth Apps): public, PKCE.
+        "SUPABASE_OAUTH_CLIENT_ID": "db458b94-5ec1-4e36-a77f-62d31b9cd75a",
+        // The app's own address, allowed to manage connections from a browser.
+        "APP_WEB_ORIGIN": ""
+      }
+    }
   }
 }

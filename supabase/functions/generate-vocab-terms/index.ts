@@ -7,6 +7,7 @@ import OpenAI from 'https://esm.sh/openai@4';
 
 import { ALLOWANCES, usageOf } from '../_shared/aiGate.ts';
 import { meter, openGate, type Meter } from '../_shared/aiGateStore.ts';
+import { explainIn, learnerLanguage, VOCAB_SYSTEM_PROMPT, vocabUserPrompt } from '../_shared/vocabPrompt.ts';
 
 // CORS 响应头
 const corsHeaders = {
@@ -20,6 +21,12 @@ interface GenerateVocabTermsRequest {
   /** 'card' when the app is filling in one card from its term (see generate-terms). */
   purpose?: 'card';
   content: string;
+  /** The language the phone is set to, as a tag (en-US). What the cards are
+   *  explained in when the request does not say (see _shared/vocabPrompt.ts). */
+  learner_language?: string;
+  /** A language asked for outright, by name: what the chat passes on when the
+   *  person said which language they want their cards explained in. */
+  explain_in?: string;
 }
 
 Deno.serve(async (req) => {
@@ -83,22 +90,12 @@ Deno.serve(async (req) => {
       apiKey: openaiApiKey,
     });
 
-    const systemPrompt = `You create language learning cards for words, phrases, and grammar patterns in any language.
-Return JSON only: {"results":[{"term":"...","definition":"...","explanation":"...","language_data":{"kind":"word","language_code":"en-US","pronunciation":"...","part_of_speech":"...","forms":"...","example":"...","synonyms":[],"antonyms":[],"collocations":[]}}]}.
-Write short definitions and usage explanations in the language the learner requested. If they did not specify one, follow the language of their request; do not use the app or system language as a default. Keep the target-language term and examples in the language being learned. Do not invent a translation when the request does not call for one.
-The explanation is an optional short usage note; do not duplicate structured fields in it.
-Set kind to "word" for a single word, "phrase" for a multi-word expression or idiom, and "grammar" for a grammar pattern or construction; the app chooses how to practise the card from it. Whenever possible make the example sentence contain the term exactly as written on the card, so the app can turn it into a fill-the-gap question; for a grammar pattern the example should be a short natural sentence that uses the pattern. Only list synonyms and antonyms that are reliable single words or short phrases in the language being learned.
-Infer a valid BCP-47 language code for iOS speech (for example en-US, es-ES, fr-FR, zh-CN). Use an empty string if unsure.
-Give one natural example in the same language as the term. Pronunciation may be IPA, pinyin, or another appropriate reading guide. Forms should contain only relevant grammar information.
-Synonyms, antonyms, and collocations are optional arrays. Omit misleading or unnatural relationships; never invent antonyms just to fill a field.
-For grammar patterns, describe the construction, put a full sentence in example, and leave irrelevant lexical fields empty.
-If no useful cards can be made, return {"results":[]}.`;
-
-    const userPrompt = single
-      ? `Create one language learning card for this word, phrase, or grammar pattern: "${content}"\n\nReturn exactly one entry: this item itself.`
-      : body.type === 'topic'
-      ? `Create language learning cards for this topic, word, phrase, or grammar pattern: "${content}"`
-      : `Extract useful language learning cards from this text:\n\n${content}`;
+    // What is asked, and the rule for which language the cards are explained
+    // in, are in _shared/vocabPrompt.ts.
+    const systemPrompt = VOCAB_SYSTEM_PROMPT;
+    const userPrompt = vocabUserPrompt({
+      single, type: body.type, content, learner: learnerLanguage(body.learner_language), explain: explainIn(body.explain_in),
+    });
 
     // 调用 OpenAI API
     const openaiModel = Deno.env.get('OPENAI_MODEL') || 'gpt-6-luna';

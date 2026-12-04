@@ -42,3 +42,15 @@ test('rejects non-HTTPS upstream addresses outside local HTTP development', asyn
     assert.equal(called, false);
   }
 });
+
+test('does not log exception names or messages from the upstream transport', async () => {
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.join(' '));
+  try {
+    const error = new Error('synthetic-secret-message');
+    error.name = 'synthetic-secret-name';
+    await assert.rejects(() => exchangeUpstream(config, { code: 'x', verifier: 'y' }, async () => { throw error; }), { kind: 'temporarily_unavailable' });
+    assert.deepEqual(logged, ['{"event":"upstream_token_fetch_failed"}']);
+  } finally { console.error = original; }
+});

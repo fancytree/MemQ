@@ -26,8 +26,11 @@
  * it can be practised as a flashcard and typed from memory straight away — rather
  * than thrown out with them.
  *
- * No imports, so the whole of it runs in a test with no app around it.
+ * Nothing from the app is imported — only lib/lessonName, which imports nothing —
+ * so the whole of it runs in a test with no app around it.
  */
+
+import { LESSON_DESCRIPTION_MAX, LESSON_NAME_MAX } from './lessonName.ts';
 
 export type LearningMode = 'knowledge' | 'language';
 
@@ -278,7 +281,13 @@ export function buildPrompt(options: PromptOptions = {}): string {
     JSON.stringify(EXAMPLE, null, 2),
     '```',
     '',
-    ...(lesson ? [`In "lesson", "name" is "${lesson.name.trim()}". Only the new cards go in "cards".`] : []),
+    ...(lesson
+      ? [`In "lesson", "name" is "${lesson.name.trim()}" and there is no "description". Only the new cards go in "cards".`]
+      : [
+        'In "lesson", name and describe what the cards teach, in the language I talk to you in. Sum up the cards themselves; never copy my request or my question into either one ("I want to learn…", "help me with…", "make cards about…").',
+        `- "name": a title, the way a chapter of a book is named. At most ${LESSON_NAME_MAX} characters (${LESSON_NAME_MAX / 2} if it is Chinese, Japanese or Korean).`,
+        `- "description": one sentence on what the lesson covers. At most ${LESSON_DESCRIPTION_MAX} characters (${LESSON_DESCRIPTION_MAX / 2} if it is Chinese, Japanese or Korean).`,
+      ]),
     'After the code block, add one line telling me to copy the whole reply and paste it into MemQ. If you are able to create files, also give me the same JSON as a file called memq-cards.json.',
     `If I want more than ${PROMPT_CARDS_MAX} cards, give me the first ${PROMPT_CARDS_MAX} and tell me to say "continue" for the next part, in the same format.`,
     'If I ask for changes afterwards (harder, fewer, add something), give me the whole JSON again, not just what changed.',

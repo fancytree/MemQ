@@ -82,6 +82,15 @@ const short = (seen: Seen, words = 130) =>
   seen.text.split(/\s+/).filter(Boolean).length > words ? `too long (${seen.text.split(/\s+/).length} words)` : null;
 const noMarkdown = (seen: Seen) => (/\*\*|^#+\s|`/m.test(seen.text) ? 'markdown in the answer' : null);
 const first = (...checks: Array<string | null>) => checks.find((check) => check) ?? null;
+/** The language the last draft was asked to be explained in, as the model named it. */
+const explainedIn = (seen: Seen): string => {
+  const call = [...seen.asked].reverse().find((entry) => entry.startsWith('draft_cards('));
+  try { return String(JSON.parse(call!.slice('draft_cards('.length, -1)).explain_in ?? ''); } catch { return ''; }
+};
+const explains = (seen: Seen, wanted: RegExp) =>
+  (wanted.test(explainedIn(seen)) ? null : `explain_in was ${JSON.stringify(explainedIn(seen))}`);
+const CHINESE = /中文|汉语|漢語|简体|chinese|mandarin|^zh/i;
+const ENGLISH = /english|英语|英文|^en/i;
 
 const CASES: Case[] = [
   // ── create ───────────────────────────────────────────────────────────────
@@ -140,6 +149,45 @@ const CASES: Case[] = [
     mode: 'create',
     turns: [{ said: 'Make me cards for the planets of the solar system' }, { said: 'five more, about moons this time' }],
     expect: (s) => first(called(s, 'draft_cards') ? null : 'did not draft', noCardsInProse(s)),
+  },
+  // Which language the cards are *explained* in. A learner wrote in: asked, in
+  // Chinese, for German words; said the translations and explanations should be
+  // in English or Chinese; got them in German, twice. The generator is handed a
+  // topic and nothing else, so it is the chat that has to say (explain_in).
+  {
+    name: 'create: explain — cards are explained in the language they write in, not the one being learned',
+    mode: 'create', turns: [{ said: '给我生成一些德语单词' }],
+    expect: (s) => first(called(s, 'draft_cards') ? null : 'did not draft', explains(s, CHINESE)),
+  },
+  {
+    name: 'create: explain — asked for another language afterwards, it drafts again in that one',
+    mode: 'create', turns: [{ said: '给我生成一些德语单词' }, { said: '我的翻译和解释要用英语' }],
+    expect: (s) => first(called(s, 'draft_cards') ? null : 'did not draft again', explains(s, ENGLISH), noCardsInProse(s)),
+  },
+  {
+    name: 'create: explain — a language asked for in the same breath wins over the one they write in',
+    mode: 'create', turns: [{ said: 'Make me ten German words for the kitchen, explained in Chinese please' }],
+    expect: (s) => first(called(s, 'draft_cards') ? null : 'did not draft', explains(s, CHINESE)),
+  },
+  {
+    name: 'create: explain — English in, English explanations',
+    mode: 'create', turns: [{ said: 'Make me ten German words for the kitchen' }],
+    expect: (s) => first(called(s, 'draft_cards') ? null : 'did not draft', explains(s, ENGLISH)),
+  },
+  {
+    // The third thing that learner asked, and was not understood: saved cards,
+    // in another language. Saved cards cannot be changed from here, so they are
+    // made again — as a new lesson, because a lesson is never offered what it
+    // already has.
+    name: 'create: explain — saved cards asked for in another language are made again, as a new lesson',
+    mode: 'create', turns: [{ said: '把我意大利语问候语那个课程里的卡片，解释都改成中文' }],
+    expect: (s) => first(
+      called(s, 'draft_cards') ? null : 'did not draft',
+      explains(s, CHINESE),
+      s.shown[0]?.props?.target?.kind === 'new' ? null : `target was ${JSON.stringify(s.shown[0]?.props?.target)}`,
+      /Buongiorno|Buonasera|Ciao/i.test([...s.asked].reverse().find((entry) => entry.startsWith('draft_cards(')) ?? '')
+        ? null : 'the lesson’s own words were not what it drafted',
+    ),
   },
   {
     name: 'create: "what am I learning" is answered from the list, no tool',

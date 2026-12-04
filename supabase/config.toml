@@ -107,6 +107,27 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/chat/index.ts"
 
+# Records a card's word in a neural voice. Follows chat: no import map.
+# Needs AZURE_SPEECH_KEY and AZURE_SPEECH_REGION; without them it says so and
+# the app keeps using the phone's voice.
+[functions.speak]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/speak/index.ts"
+
+# Called by the database when an account is created (see the function for why it
+# needs no secret).
+[functions.account-welcome]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/account-welcome/index.ts"
+
+# Called by RevenueCat, not the app: it checks RevenueCat's own Authorization header.
+[functions.revenuecat-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/revenuecat-webhook/index.ts"
+
 # ---------------------------------------------------------------------------
 # Local ports. The defaults (54321+) are held by another project on this machine,
 # and two other MemQ stacks hold 554xx and 564xx, so this project gets its own

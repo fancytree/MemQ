@@ -17,11 +17,15 @@ import { space, radius, type } from '@/theme';
 import { layout } from '@/theme/spacing';
 import { EdBase } from '@/components/EdBase';
 import { SectionLabel } from '@/components/SectionLabel';
-import { LanguageCardDetails, LanguageCardEditor } from '@/components/LanguageCardFields';
+import { LanguageCardDetails, LanguageCardEditor, TermSound } from '@/components/LanguageCardFields';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { CreditsLine } from '@/components/CreditsLine';
-import { canAfford } from '@/lib/aiCredits';
+import { canAfford, CREDIT_COST } from '@/lib/aiCredits';
 import { AIRefused, callAI } from '@/lib/aiUsage';
+import { deviceLanguage } from '@/lib/deviceLanguage';
+import { learnHint } from '@/lib/learnHint';
+import { useKeyboardReveal } from '@/lib/useKeyboardReveal';
+import { warmNewCards } from '@/lib/cloudSpeech';
 import { useCredits } from '@/lib/useCredits';
 import { clearCache } from '@/lib/cache';
 import { safeBack } from '@/lib/safeBack';
@@ -32,7 +36,7 @@ import { colors, fonts } from '@/theme';
 import { IconButton } from '@/components/ui/IconButton';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 /** The same perch as New Lesson's: this screen is that screen's twin, so the
  *  character stands at the same width and crosses the card on the same hand line. */
@@ -113,6 +117,8 @@ export default function AddTermsScreen() {
   // What is left of the month's AI credits; a set of cards takes three (see app/create).
   const { credits, refresh: refreshCredits, spend } = useCredits();
   const genExhausted = !isPro && !canAfford(credits, 'lesson_generate');
+  // The box, its actions and the credits line stay above the keyboard.
+  const reveal = useKeyboardReveal();
 
   /* A reply from their own AI, pasted into this box. It is already cards, so it
    * is not sent to a model to be made into cards again — that would spend a
@@ -170,6 +176,8 @@ export default function AddTermsScreen() {
   };
 
   const generate = () => {
+    // Asked for, so the typing is over: the keyboard goes (see app/create.tsx).
+    if (prompt.trim()) Keyboard.dismiss();
     const run = async () => {
       if (loadingMode || modeLoadFailed) return;
       if (!prompt.trim()) {
@@ -190,7 +198,7 @@ export default function AddTermsScreen() {
       try {
         const data = await callAI<{ results?: unknown }>(
           learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
-          { type: 'topic', content: prompt.trim() }, 'Failed to generate cards',
+          { type: 'topic', content: prompt.trim(), learner_language: deviceLanguage() }, 'Failed to generate cards',
         );
 
         const results: Array<{ term: string; definition: string; explanation?: string; language_data?: LanguageCardData }> =
@@ -207,6 +215,8 @@ export default function AddTermsScreen() {
 
         setCards(nextCards);
         setPhase('done');
+        // So that the first press of a play button is a recording, not a wait.
+        if (learningMode === 'language') warmNewCards(results);
         // The server counted it; this keeps the number on screen in step.
         if (results.length) spend('lesson_generate');
       } catch (error) {
@@ -495,7 +505,7 @@ export default function AddTermsScreen() {
     // generated lesson.
     const data = await callAI<{ results?: Array<{ definition?: string; explanation?: string; language_data?: unknown }> }>(
       learningMode === 'language' ? 'generate-vocab-terms' : 'generate-terms',
-      { type: 'topic', content: term, purpose: 'card' }, 'Failed to generate content',
+      { type: 'topic', content: term, purpose: 'card', learner_language: deviceLanguage() }, 'Failed to generate content',
     );
 
     const first = data?.results?.[0];
@@ -650,6 +660,10 @@ export default function AddTermsScreen() {
 
       {!isSingleTermEdit && (
         <ScrollView
+        ref={reveal.scroll}
+        onScroll={reveal.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
         style={styles.contentScroll}
         contentContainerStyle={styles.contentScrollBody}
         showsVerticalScrollIndicator={false}
@@ -667,11 +681,11 @@ export default function AddTermsScreen() {
           >
             What do you want to learn?
           </SectionLabel>
-          <TextInput accessibilityLabel="Type what you want to learn, paste text, or enter a topic."
+          <TextInput accessibilityLabel={learnHint(learningMode)}
             key={boxKey}
             value={prompt}
             onChangeText={setPrompt}
-            placeholder="Type what you want to learn, paste text, or enter a topic."
+            placeholder={learnHint(learningMode)}
             placeholderTextColor={colors.placeholder}
             multiline
             style={styles.textarea}
@@ -714,9 +728,12 @@ export default function AddTermsScreen() {
         {/* What is left of the month's AI credits (components/CreditsLine). */}
         {credits && (credits.low || !credits.isPro) && (
           <View style={styles.quotaBar}>
-            <CreditsLine credits={credits} always onUpgrade={() => void showPaywall()} style={styles.quotaLine} />
+            <CreditsLine credits={credits} always onUpgrade={() => void showPaywall()} style={styles.quotaLine}
+              uses={{ action: 'Generate', cost: CREDIT_COST.lesson_generate }} />
           </View>
         )}
+        {/* The foot of the card: what is brought clear of the keyboard. */}
+        <View ref={reveal.foot} collapsable={false} onLayout={reveal.again} />
         </Card>
       )} />
 
@@ -812,6 +829,8 @@ export default function AddTermsScreen() {
       </View>}
 
       <View style={{ height: 24 }} />
+        {/* Room to scroll the box clear of the keyboard while it is up. */}
+        <View style={{ height: reveal.room }} />
       </ScrollView>
       )}
 
@@ -939,6 +958,7 @@ function FullCard({
         )}
       </View>
       <View style={styles.fullCardFace}>
+        {!isEditing && isLanguage && <TermSound term={c.title} data={c.languageData} />}
         {isEditing ? (
               <View>
             <Field label="Term" style={styles.manualInputGroup}
@@ -959,8 +979,15 @@ function FullCard({
             <Text style={styles.exText}>{c.ex}</Text>
               </View>
                     )}
-        {!isEditing && isLanguage && <LanguageCardDetails data={c.languageData || {}} term={c.title} />}
+        {!isEditing && isLanguage && <LanguageCardDetails variant="list" data={c.languageData || {}} term={c.title} />}
                   </View>
+      {/* A language card is not edited or written again one at a time. It is a
+          word with its reading, its forms and an example that belong together:
+          changing one by hand leaves the rest describing something else, and a
+          card that is wrong is taken out with the bin above. What is asked for
+          again is the set. A knowledge card is a term and a sentence, and
+          keeps both actions. */}
+      {!isLanguage && (
       <View style={isEditing ? styles.manualCardActions : styles.fullCardActions}>
         {isEditing
           ? (['cancel', 'save'] as const).map((key, j, arr) => {
@@ -1013,6 +1040,7 @@ function FullCard({
               );
             })}
               </View>
+      )}
     </Card>
   );
 }
@@ -1128,6 +1156,7 @@ function ManualCard({
       <View style={styles.manualCardBody}>
         {row.saved && !row.editing ? (
           <>
+            {isLanguage && <TermSound term={row.term} data={row.languageData} />}
             <View style={styles.meaning}><Text style={styles.fullCardBody}>{row.definition}</Text></View>
             {!!row.explanation && (
               <View style={styles.exBlock}>
@@ -1135,7 +1164,7 @@ function ManualCard({
                 <Text style={styles.exText}>{row.explanation}</Text>
           </View>
           )}
-            {isLanguage && <LanguageCardDetails data={row.languageData} term={row.term} />}
+            {isLanguage && <LanguageCardDetails variant="list" data={row.languageData} term={row.term} />}
                       </>
                     ) : (
                       <>

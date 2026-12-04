@@ -8,25 +8,26 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-/** Whether this build connects to anything. Anything but exactly "true" is off. */
-export const mcpEnabled = process.env.EXPO_PUBLIC_MCP_ENABLED === 'true';
+import { mcpEndpoint, mcpFeatureAvailable } from './mcpConfig';
 
 /** A value counts as configured only if it looks like a URL. An unset name does
  *  arrive here as undefined — checked, not assumed — but an empty or half-written
  *  one would otherwise reach `new URL()` and throw, which a screen then reports as
  *  a failure to retry rather than as nothing being set up. */
-function configuredUrl(value: string | undefined): string | undefined {
-  const trimmed = value?.trim().replace(/\/$/, '');
-  return trimmed && /^https?:\/\/[^\s]+$/i.test(trimmed) ? trimmed : undefined;
-}
+const mcpRequested = process.env.EXPO_PUBLIC_MCP_ENABLED === 'true';
+// React Native's built-in URL parser is incomplete; initialize the existing
+// polyfill before validating configured endpoints, only when MCP is enabled.
+if (mcpRequested) require('react-native-url-polyfill/auto');
 
 /** Where the app manages the connections that already exist. */
-export const mcpBrokerUrl = configuredUrl(process.env.EXPO_PUBLIC_MCP_BROKER_URL);
+export const mcpBrokerUrl = mcpRequested ? mcpEndpoint(process.env.EXPO_PUBLIC_MCP_BROKER_URL, __DEV__) : undefined;
 
 /** The address a person enters in the other app. Only a build that was given one
  *  can show one, so the guidance never names a server this app cannot point at. */
-export const mcpServerUrl = configuredUrl(process.env.EXPO_PUBLIC_MCP_SERVER_URL);
+export const mcpServerUrl = mcpRequested ? mcpEndpoint(process.env.EXPO_PUBLIC_MCP_SERVER_URL, __DEV__) : undefined;
+
+/** A flag alone must not expose connection guidance without usable endpoints. */
+export const mcpEnabled = mcpFeatureAvailable(mcpRequested ? 'true' : undefined, mcpBrokerUrl, mcpServerUrl);
 
 /** Whether the guidance has been waved away.
  *

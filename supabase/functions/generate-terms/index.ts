@@ -5,6 +5,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import OpenAI from 'https://esm.sh/openai@4';
 
 import { ALLOWANCES, usageOf } from '../_shared/aiGate.ts';
+import { CARD_EXPLANATION } from '../_shared/cardExplanation.ts';
 import { meter, openGate, type Meter } from '../_shared/aiGateStore.ts';
 
 // CORS 响应头
@@ -106,16 +107,19 @@ STRICT RULES:
    - DO NOT include long paragraphs; keep each definition within 1–2 sentences.
    - DO NOT include long examples, anecdotes, or citations; focus on the core meaning.
 
-4. Domain Adaptation:
+4. Explanation Requirements:
+   - ${CARD_EXPLANATION}
+
+5. Domain Adaptation:
    - The text may be from many domains: UX design, product management, psychology, medicine, law, history, programming, science, etc.
    - Choose terms that are most important for understanding the topic (not trivial words).
 
-5. Output Format (MUST FOLLOW EXACTLY):
+6. Output Format (MUST FOLLOW EXACTLY):
    - Return ONLY valid JSON in this format (no extra keys, no comments, no explanations):
 {
   "results": [
-    { "term": "Term 1", "definition": "Short definition for term 1" },
-    { "term": "Term 2", "definition": "Short definition for term 2" }
+    { "term": "Term 1", "definition": "Short definition for term 1", "explanation": "Why it matters or how to tell it apart" },
+    { "term": "Term 2", "definition": "Short definition for term 2", "explanation": "Why it matters or how to tell it apart" }
   ]
 }
    - If you cannot find any meaningful terms, return:
@@ -165,7 +169,7 @@ Identify all important concepts, terminology, and definitions mentioned in the t
       throw new Error('OpenAI returned empty response');
     }
 
-    let termsData: { results: Array<{ term: string; definition: string }> };
+    let termsData: { results: Array<{ term: string; definition: string; explanation?: unknown }> };
     try {
       termsData = JSON.parse(responseContent);
     } catch (parseError) {
@@ -183,6 +187,8 @@ Identify all important concepts, terminology, and definitions mentioned in the t
       .map((item) => ({
         term: item.term.trim(),
         definition: item.definition.trim(),
+        // Kept when it is there; a card without one is still a card.
+        ...(typeof item.explanation === 'string' && item.explanation.trim() ? { explanation: item.explanation.trim().slice(0, 4000) } : {}),
       }))
       .filter((item) => item.term.length > 0 && item.definition.length > 0);
 

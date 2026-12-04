@@ -36,7 +36,7 @@ client=obj('/auth/v1/oauth/clients/register','POST',{'client_name':'MemQ local M
 client_id=client['client_id']
 verifier=secrets.token_urlsafe(48)
 challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-params={'client_id':client_id,'redirect_uri':'http://127.0.0.1:18473/oauth/callback','response_type':'code','scope':'openid offline_access','code_challenge':challenge,'code_challenge_method':'S256','state':'test-state'}
+params={'client_id':client_id,'redirect_uri':'http://127.0.0.1:18473/oauth/callback','response_type':'code','scope':'openid','code_challenge':challenge,'code_challenge_method':'S256','state':'test-state'}
 status,headers,_=request('/auth/v1/oauth/authorize?'+urllib.parse.urlencode(params))
 assert status in (302,303),f'expected auth redirect got {status}'
 auth_id=urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['authorization_id'][0]
@@ -93,7 +93,7 @@ assert len(cards)==2,cards
 card_id=cards[0]['id']
 assert mcp('update_lesson',{'lesson_id':lesson_id,'name':'Updated Lesson'})['lesson']['name']=='Updated Lesson'
 assert mcp('update_card',{'lesson_id':lesson_id,'card_id':card_id,'definition':'Updated definition'})['card']['definition']=='Updated definition'
-mcp('delete_card',{'lesson_id':lesson_id,'card_id':card_id,'confirm':False},expect_error=True)
+mcp('delete_cards',{'card_ids':[card_id],'confirm':False},expect_error=True)
 second=mcp('create_lesson',{'name':'Second Local Lesson','cards':[]})
 r=mcp('list_lessons',{'limit':1})
 assert len(r['lessons'])==1 and r['next_offset']==1,r
@@ -109,12 +109,12 @@ assert not any(x['id']==lesson_id for x in r['lessons']),r
 mcp('add_cards',{'lesson_id':lesson_id,'cards':[{'term':'intrusion','definition':'blocked'}]},other_token,True)
 mcp('list_cards',{'lesson_id':lesson_id},other_token,True)
 mcp('update_lesson',{'lesson_id':lesson_id,'name':'intrusion'},other_token,True)
-mcp('delete_lesson',{'lesson_id':lesson_id,'confirm':True},other_token,True)
+assert mcp('delete_lessons',{'lesson_ids':[lesson_id],'confirm':True},other_token)['not_found']==[lesson_id]
 mcp('update_card',{'lesson_id':lesson_id,'card_id':card_id,'term':'intrusion'},other_token,True)
-mcp('delete_card',{'lesson_id':lesson_id,'card_id':card_id,'confirm':True},other_token,True)
-assert mcp('delete_card',{'lesson_id':lesson_id,'card_id':card_id,'confirm':True})['deleted_card']['id']==card_id
+assert mcp('delete_cards',{'card_ids':[card_id],'confirm':True},other_token)['not_found']==[card_id]
+assert mcp('delete_cards',{'card_ids':[card_id],'confirm':True})['deleted'][0]['id']==card_id
 assert len(mcp('list_cards',{'lesson_id':lesson_id})['cards'])==1
-assert mcp('delete_lesson',{'lesson_id':second['id'],'confirm':True})['deleted_lesson']['id']==second['id']
+assert mcp('delete_lessons',{'lesson_ids':[second['id']],'confirm':True})['deleted'][0]['id']==second['id']
 refresh=tokens.get('refresh_token')
 assert refresh, 'offline access did not produce a refresh token'
 renewed=obj('/auth/v1/oauth/token','POST',{'grant_type':'refresh_token','client_id':client_id,'refresh_token':refresh},form=True)

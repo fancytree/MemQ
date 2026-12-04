@@ -269,16 +269,17 @@ export function SpeakingGlyph({ size, color, active }: {
   active: boolean;
 }) {
   const animate = useMotionAllowed();
-  const wave = useRef(new Animated.Value(0)).current;
+  const wave = useRef(new Animated.Value(AT_REST)).current;
 
   useEffect(() => {
-    if (!active || !animate) { wave.setValue(0); return; }
+    if (!active || !animate) { wave.setValue(AT_REST); return; }
+    wave.setValue(0);
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(wave, { toValue: 1, duration: 1000, easing: Easing.linear, useNativeDriver: true }),
       Animated.timing(wave, { toValue: 0, duration: 0, useNativeDriver: true }),
     ]));
     loop.start();
-    return () => { loop.stop(); wave.setValue(0); };
+    return () => { loop.stop(); wave.setValue(AT_REST); };
   }, [active, animate, wave]);
 
   // Drawn at the size the set would draw its speaker at, not at the size asked
@@ -290,7 +291,6 @@ export function SpeakingGlyph({ size, color, active }: {
   // Everything is measured against the glyph's own box, so the motion is the
   // same gesture at sixteen points as at thirty.
   const unit = drawn / VOLUME_BOX;
-  const still = !active || !animate;
 
   /** One wave's turn: it arrives out of the cone, holds, and is gone.
    *
@@ -303,18 +303,23 @@ export function SpeakingGlyph({ size, color, active }: {
    *  than a light switching: it is a point and a half of travel, more felt than
    *  seen, and it is why these two arcs are drawn here. */
   const turn = (index: number) => {
-    if (still) return {};
     const start = index * 0.2;
+    // Rest is a place on the same line the motion runs along, not a different
+    // style. The waves used to be handed a plain style when the sound stopped,
+    // and — being driven on the native side while it played — stayed wherever
+    // the last frame had left them: one wave, or none. A cone with no waves is
+    // the drawing of a speaker that is muted, so a button that had just worked
+    // looked as if it could not. Now stopping is "go to AT_REST", said to the
+    // same value that was doing the moving, and there is nothing to be left
+    // behind.
     return {
-      opacity: wave.interpolate({
-        inputRange: [0, start, start + 0.1, start + 0.38, start + 0.5, 1],
-        outputRange: [0, 0, 1, 1, 0, 0],
-      }),
+      opacity: wave.interpolate(along([
+        [AT_REST, 1], [0, 0], [start, 0], [start + 0.1, 1], [start + 0.38, 1], [start + 0.5, 0], [1, 0],
+      ])),
       transform: [{
-        translateX: wave.interpolate({
-          inputRange: [0, start, start + 0.5, 1],
-          outputRange: [-TRAVEL * unit, -TRAVEL * unit, TRAVEL * unit, TRAVEL * unit],
-        }),
+        translateX: wave.interpolate(along([
+          [AT_REST, 0], [0, -TRAVEL * unit], [start, -TRAVEL * unit], [start + 0.5, TRAVEL * unit], [1, TRAVEL * unit],
+        ])),
       }],
     };
   };
@@ -334,6 +339,18 @@ export function SpeakingGlyph({ size, color, active }: {
       <Animated.View style={[layer, turn(1)]}>{arc(WAVE_OUTER)}</Animated.View>
     </View>
   );
+}
+
+/** Where the wave value sits when nothing is being said: before the start of a
+ *  turn, at a point of its own, where both waves are drawn whole and in place. */
+const AT_REST = -1;
+
+/** Points along the wave's line as the two lists an interpolation takes. Two
+ *  points at the same place — the first wave starts at nought, where the line
+ *  itself starts — are one point, the later one. */
+function along(points: Array<[number, number]>): { inputRange: number[]; outputRange: number[] } {
+  const kept = points.filter(([at], index) => index === points.length - 1 || points[index + 1][0] !== at);
+  return { inputRange: kept.map(([at]) => at), outputRange: kept.map(([, value]) => value) };
 }
 
 /** The cone: the set's own `volumeOn`, first path, read off the glyph rather

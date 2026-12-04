@@ -52,6 +52,7 @@ import {
 } from '@/lib/cardImport';
 import { dialog } from '@/lib/dialog';
 import type { LessonChoice } from '@/lib/chatDrafts';
+import { clipLessonDescription, clipLessonName } from '@/lib/lessonName';
 import { safeBack } from '@/lib/safeBack';
 import { supabase } from '@/lib/supabase';
 import { colors, fonts, layout, radius, space, type } from '@/theme';
@@ -165,7 +166,7 @@ export default function ImportCardsScreen() {
 
   /** Take in a reply. A second one is added to the first rather than replacing it,
    *  which is what "say continue for the next part" needs. */
-  const take = (text: string, from?: string) => {
+  const take = (text: string) => {
     const next = parseImport(text);
     if (!next.cards.length) {
       return dialog('Nothing to bring in', next.problems[0] ?? 'That could not be read as cards.');
@@ -186,7 +187,10 @@ export default function ImportCardsScreen() {
     // unless the lesson already has it.
     setPicked((current) => [...current, ...cards.slice(earlier.length)
       .filter((card) => !held.has(card.term.toLocaleLowerCase())).map((card) => card.id)]);
-    if (!name.trim()) setName(next.lesson.name ?? from ?? topic.slice(0, 60));
+    // The title is the one their AI wrote for the cards. Never what they typed:
+    // that is a request ("I want to learn…"), not a name. Nor the file's name,
+    // which is the one the prompt asks the AI to give it (memq-cards).
+    if (!name.trim() && next.lesson.name) setName(clipLessonName(next.lesson.name));
     if (!lesson && next.lesson.learning_mode) setMode(next.lesson.learning_mode);
     setDone(null);
     requestAnimationFrame(() => scroller.current?.scrollToEnd({ animated: true }));
@@ -216,7 +220,7 @@ export default function ImportCardsScreen() {
       }
       if ((asset.size ?? 0) > FILE_MAX_BYTES) return dialog('That file is too large', 'A file of cards is small. This one is over 1 MB.');
       const text = await (await fetch(asset.uri)).text();
-      take(text, fileName.replace(/\.[^.]+$/, '').trim());
+      take(text);
     } catch {
       dialog('Could not open that', 'Something went wrong reading the file.');
     }
@@ -237,7 +241,7 @@ export default function ImportCardsScreen() {
       if (!user) throw new Error('Sign in to save these.');
       const outcome = await saveImport(supabase as never, chosen, targetId
         ? { kind: 'existing', lesson_id: targetId, learning_mode: lesson?.mode ?? existing?.learning_mode ?? mode }
-        : { kind: 'new', name: name.trim(), description: read?.lesson.description, learning_mode: mode });
+        : { kind: 'new', name: name.trim(), description: read?.lesson.description && clipLessonDescription(read.lesson.description), learning_mode: mode });
       // The lists that would otherwise still show things as they were.
       void clearCache('DASHBOARD', user);
       void clearCache('LESSONS', user);
@@ -325,7 +329,7 @@ export default function ImportCardsScreen() {
               </View>
 
               {lessonId ? (
-                <Text style={styles.note}>
+                <Text style={styles.note} numberOfLines={2}>
                   Adding to <Text style={styles.strong}>{lesson?.name ?? 'this lesson'}</Text>
                 </Text>
               ) : (
@@ -343,7 +347,7 @@ export default function ImportCardsScreen() {
 
               {done ? (
                 <>
-                  <Text style={styles.saved}>
+                  <Text style={styles.saved} numberOfLines={3}>
                     {plural(done.cards, 'card', 'cards')} saved in <Text style={styles.strong}>{lessonName}</Text>
                     {done.questions > 0 && `, with ${plural(done.questions, 'question', 'questions')}`}.
                   </Text>

@@ -36,6 +36,8 @@ import { parseComponentProps, type ChatComponentName } from './chatComponents.ts
 import { CHAT_TOOLS, type ChatMode } from './chatModes.ts';
 import { TOPIC_MAX, type DraftCard, type DraftLessonArgs, type DraftResult } from './draftLesson.ts';
 import { resolveLesson, type KnownLesson, type Shelf } from './chatLessons.ts';
+import { ASK_KIND_FIRST, LESSON_KIND_RULE, LESSON_NAME_RULE } from './memqTools.ts';
+import { clipLessonDescription, clipLessonName, LESSON_DESCRIPTION_MAX, LESSON_NAME_MAX } from './lessonName.ts';
 
 export type ToolResult =
   | { kind: 'data'; value: unknown }
@@ -89,14 +91,16 @@ const draftCardsInput = z.object({
   topic: z.string().trim().min(1).max(TOPIC_MAX)
     .describe('What the cards are about. For cards from something already said in this conversation or from an attached file, write the material itself here — the facts, words or phrases — not a pointer like "the above".'),
   learning_mode: z.enum(['knowledge', 'language']).optional()
-    .describe('language for words and phrases of a language being learned; knowledge for everything else.'),
+    .describe(LESSON_KIND_RULE + ' Leave it out when the cards go in an existing lesson: that lesson keeps its own.'),
   card_count: z.number().int().min(1).max(50).optional()
     .describe('Only when they asked for a number.'),
+  explain_in: z.string().trim().min(2).max(40).optional()
+    .describe('The language the definitions and explanations are written in, by name, like English or 中文: the one they asked for if they asked ("explain in English", "解释用中文"), otherwise the language they are writing to you in. Never the language being learned unless they asked for that. Always set it.'),
   lesson: lessonArg.optional()
     .describe('Handle of the lesson on their list these belong in, when one clearly fits. Omit for a new lesson.'),
   new_lesson: z.object({
-    name: z.string().trim().min(1).max(80).describe('Short, like a title.'),
-    description: z.string().trim().max(200).optional().describe('One line on what it covers.'),
+    name: z.string().trim().min(1).max(LESSON_NAME_MAX * 2).describe(`A title: at most ${LESSON_NAME_MAX} letters, or ${LESSON_NAME_MAX / 2} Chinese, Japanese or Korean characters. ` + LESSON_NAME_RULE),
+    description: z.string().trim().max(LESSON_DESCRIPTION_MAX * 2).optional().describe(`One line on what it covers, not where it came from: at most ${LESSON_DESCRIPTION_MAX} letters, or ${LESSON_DESCRIPTION_MAX / 2} Chinese, Japanese or Korean characters.`),
   }).strict().optional()
     .describe('When no lesson on their list fits.'),
 }).strict();
@@ -160,7 +164,7 @@ function listCards(deps: ToolsetDeps): ChatTool {
 function draftCards(deps: ToolsetDeps): ChatTool {
   return {
     name: 'draft_cards',
-    description: 'Draft cards and show them to the person to choose from. This does all of it: you never write cards out yourself. Nothing is saved until they keep them. After calling it the turn is over.',
+    description: ASK_KIND_FIRST + ' Draft cards and show them to the person to choose from. This does all of it: you never write cards out yourself. Nothing is saved until they keep them. After calling it the turn is over.',
     parameters: schemaOf(draftCardsInput),
     run: async (args) => {
       const input = checked(draftCardsInput, args);
@@ -173,7 +177,7 @@ function draftCards(deps: ToolsetDeps): ChatTool {
 
       let drafted: DraftResult;
       try {
-        drafted = await deps.draft({ topic: asked.topic, learning_mode: mode, card_count: asked.card_count });
+        drafted = await deps.draft({ topic: asked.topic, learning_mode: mode, card_count: asked.card_count, explain_in: asked.explain_in });
       } catch (error) {
         return { kind: 'say', text: error instanceof Error ? error.message : 'Could not draft cards just now. Try again in a moment.' };
       }
@@ -196,8 +200,8 @@ function draftCards(deps: ToolsetDeps): ChatTool {
         ? { kind: 'existing' as const, lesson_id: existing.id, lesson_name: existing.name, ...(existing.learning_mode ? { learning_mode: existing.learning_mode } : {}) }
         : {
             kind: 'new' as const,
-            name: asked.new_lesson?.name ?? titleFrom(asked.topic),
-            ...(asked.new_lesson?.description ? { description: asked.new_lesson.description } : {}),
+            name: clipLessonName(asked.new_lesson?.name ?? titleFrom(asked.topic)),
+            ...(asked.new_lesson?.description ? { description: clipLessonDescription(asked.new_lesson.description) } : {}),
             learning_mode: mode,
           };
 

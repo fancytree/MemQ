@@ -6,7 +6,7 @@ case "$name" in memq-mcp-test-[0-9]*) ;; *) echo 'Refusing non-test container' >
 lesson=$(docker exec "$name" psql -At -U postgres -d postgres -c "SELECT id FROM public.lessons WHERE name='Italian'")
 card=$(docker exec "$name" psql -At -U postgres -d postgres -c "SELECT id FROM public.terms WHERE term='ciao'")
 [ -n "$lesson" ] && [ -n "$card" ]
-log="/private/tmp/memq-revision-race-$$.log"
+log="${TMPDIR:-/private/tmp}/memq-revision-race-$$.log"
 for mode in insert update; do
   revision=$(docker exec "$name" psql -At -U postgres -d postgres -c "SELECT content_revision FROM public.terms WHERE id='$card'")
   [ -n "$revision" ]

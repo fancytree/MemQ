@@ -1,15 +1,27 @@
 import { createMcpHandler } from 'npm:@modelcontextprotocol/server@^2.0.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer } from './tools.ts';
+import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
 const lessonId = 'fcb0cc9d-94a1-4d66-a748-830fc44fbaee';
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
-function backend(owner = 'user-a', lessonCount = 1) {
+function backend(owner = 'user-a', lessonCount = 1, saves: Allowance = allowance()) {
   const writes: Record<string, unknown>[] = [];
   const rpcCalls: Record<string, unknown>[] = [];
+  const stored: Array<{ path: string; type: string; bytes: Uint8Array }> = [];
+  const removed: string[] = [];
   return {
-    writes, rpcCalls,
+    writes, rpcCalls, stored, removed, saves,
     client: {
+      storage: {
+        from(bucket: string) {
+          assert(bucket === 'lesson-covers', `unexpected bucket ${bucket}`);
+          return {
+            async upload(path: string, bytes: Uint8Array, options: { contentType: string }) { stored.push({ path, type: options.contentType, bytes }); return { data: { path }, error: null }; },
+            async remove(paths: string[]) { removed.push(...paths); return { data: [], error: null }; },
+          };
+        },
+      },
       rpc: async (name: string, args: Record<string, unknown>) => {
         rpcCalls.push(args);
         if (name === 'mcp_update_card') {
@@ -22,6 +34,7 @@ function backend(owner = 'user-a', lessonCount = 1) {
         return { data: { id: lessonId, cards_created: (args.p_cards as unknown[]).length }, error: null };
       },
       from(table: string) {
+        if (table === 'profiles' || table === 'ai_usage') return allowanceTable(table, saves);
         const filters: Record<string, string> = {};
         let action = 'read';
         let changes: Record<string, unknown> = {};
@@ -87,21 +100,13 @@ Deno.test('updates owned lessons and cards with only requested fields', async ()
 
 Deno.test('rejects unconfirmed deletion and foreign lesson mutations', async () => {
   const fake = backend('user-b');
-  const noConfirm = await call(fake.client, 'delete_lesson', { lesson_id: lessonId, confirm: false });
+  const noConfirm = await call(fake.client, 'delete_lessons', { lesson_ids: [lessonId], confirm: false });
   const foreignLesson = await call(fake.client, 'update_lesson', { lesson_id: lessonId, name: 'Changed' });
-  const foreignCard = await call(fake.client, 'delete_card', { lesson_id: lessonId, card_id: lessonId, confirm: true });
   assert(noConfirm.includes('error') || noConfirm.includes('isError'), noConfirm);
-  assert(foreignLesson.includes('inaccessible') && foreignCard.includes('not accessible'), `${foreignLesson} ${foreignCard}`);
+  assert(foreignLesson.includes('not accessible'), foreignLesson);
   assert(fake.writes.length === 0, 'unauthorized mutation');
 });
-
-Deno.test('deletes owned lesson and card only when confirmed', async () => {
-  const fake = backend();
-  const card = await call(fake.client, 'delete_card', { lesson_id: lessonId, card_id: lessonId, confirm: true });
-  const lesson = await call(fake.client, 'delete_lesson', { lesson_id: lessonId, confirm: true });
-  assert(card.includes('deleted_card') && lesson.includes('deleted_lesson'), `${card} ${lesson}`);
-  assert(fake.writes.length === 2 && fake.writes.every((w) => w.action === 'delete'), 'deletions not recorded');
-});
+// Deleting, and asking first, is tested in deletes_test.ts.
 Deno.test('cannot add cards to another user’s lesson', async () => {
   const fake = backend('user-b');
   const response = await call(fake.client, 'add_cards', { lesson_id: lessonId, cards: [{ term: 'Cell', definition: 'Unit' }] });
@@ -167,11 +172,11 @@ Deno.test('publishes flat question objects in the MCP tool catalogue', async () 
   const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) }));
   const raw = await response.text();
   const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
-  const expected = ['list_lessons', 'list_cards', 'create_lesson', 'create_lesson_with_practice', 'add_cards_with_practice', 'update_lesson', 'delete_lesson', 'add_cards', 'add_practice_questions', 'list_practice_questions', 'replace_practice_question', 'delete_practice_question', 'update_card', 'delete_card'];
+  const expected = ['list_lessons', 'list_cards', 'create_lesson', 'create_lesson_with_practice', 'add_cards_with_practice', 'update_lesson', 'delete_lessons', 'add_cards', 'add_practice_questions', 'list_practice_questions', 'replace_practice_question', 'delete_practice_question', 'update_card', 'delete_cards'];
   for (const name of expected) {
     assert(data.result.tools.some((entry: { name: string }) => entry.name === name), `missing tool: ${name}`);
   }
-  for (const name of ['delete_lesson', 'delete_card', 'delete_practice_question']) {
+  for (const name of ['delete_lessons', 'delete_cards', 'delete_practice_question']) {
     const tool = data.result.tools.find((entry: { name: string }) => entry.name === name);
     assert(tool?.annotations?.destructiveHint === true, `missing destructive annotation: ${name}`);
   }
@@ -183,10 +188,110 @@ Deno.test('publishes flat question objects in the MCP tool catalogue', async () 
   }
 });
 
+Deno.test('tells the AI how to fill every card field, as the app tells its own generator', async () => {
+  const fake = backend();
+  const handler = createMcpHandler(() => createMemqServer(fake.client, 'user-a'));
+  const response = await handler.fetch(new Request('http://localhost/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }) }));
+  const raw = await response.text();
+  const data = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find((line) => line.startsWith('data: '))!.slice(6) : raw);
+  type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[] };
+  // A field that may be null is published as a choice between it and null.
+  const open = (schema: Schema): Schema => schema.anyOf?.find((each) => each.properties) ?? schema;
+  for (const name of ['draft_cards', 'create_lesson_with_practice', 'add_cards_with_practice']) {
+    const tool = data.result.tools.find((entry: { name: string }) => entry.name === name);
+    // Only where a new lesson is made: adding to a lesson keeps that lesson's type.
+    if (name === 'draft_cards') assert(/do not call this yet: ask the person/.test(tool.description) && /offering choices to tap/.test(tool.description), 'draft_cards does not say to ask, with choices where it can, before drafting');
+    if (name !== 'add_cards_with_practice') assert(/Never name it for where the cards came from/.test(tool.inputSchema.properties.name?.description), `${name}: name does not say to name the subject`);
+    if (name !== 'add_cards_with_practice') assert(/ask them one short question/.test(tool.inputSchema.properties.learning_mode?.description), `${name}: learning_mode does not say to ask when unclear`);
+    const card = open(tool.inputSchema.properties.cards.items as Schema);
+    for (const field of ['term', 'definition', 'explanation', 'language_data']) {
+      assert(card.properties?.[field]?.description, `${name}: card.${field} has no guidance`);
+    }
+    assert(/every card/i.test(card.properties!.language_data.description!), `${name}: language_data does not say every language card needs it`);
+    assert(/Always fill kind, language_code, pronunciation and example/.test(card.properties!.language_data.description!), `${name}: language_data does not say which fields to fill unasked`);
+    const language = open(card.properties!.language_data);
+    for (const field of ['kind', 'language_code', 'pronunciation', 'part_of_speech', 'forms', 'example', 'synonyms', 'antonyms', 'collocations']) {
+      assert(language.properties?.[field]?.description, `${name}: language_data.${field} has no guidance`);
+    }
+    assert(/BCP-47/.test(language.properties!.language_code.description!), `${name}: language_code does not ask for a BCP-47 code`);
+    assert(/ja-JP, not ja/.test(language.properties!.language_code.description!), `${name}: language_code does not ask for a region`);
+    assert(/exactly as written/.test(language.properties!.example.description!), `${name}: example does not ask for the term as written`);
+    assert(/no translation/.test(language.properties!.example.description!), `${name}: example does not keep translations out`);
+  }
+});
+
+Deno.test('gives a bare language code its usual region', async () => {
+  const cases: Array<[string, string]> = [['es', 'es-ES'], ['ja', 'ja-JP'], ['JA', 'ja-JP'], ['ja_jp', 'ja-JP'], ['pt-PT', 'pt-PT'], ['zh-Hans-CN', 'zh-Hans-CN'], ['yue', 'yue'], ['en-gb', 'en-GB']];
+  for (const [sent, kept] of cases) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'hola', definition: 'hello', language_data: { language_code: sent } }] });
+    assert(response.includes('cards_created'), response);
+    const cards = fake.rpcCalls.at(-1)!.p_cards as Array<{ language_data: { language_code: string } }>;
+    assert(cards[0].language_data.language_code === kept, `${sent} was saved as ${cards[0].language_data.language_code}, not ${kept}`);
+  }
+});
+
+Deno.test('turns away an example with a translation after it', async () => {
+  for (const example of ['Me gusta el queso. — I like cheese.', 'Me gusta el queso. - I like cheese.', '先生、おはようございます。(Good morning, teacher.)', 'Quiero un huevo. (I want an egg.)', '皆さん、こんばんは。（Good evening.）']) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
+    assert(!response.includes('cards_created') && /sentence alone/.test(response) && fake.rpcCalls.length === 0, `${example}: ${response}`);
+  }
+  for (const example of ['Me gusta el queso.', '—Hola —dijo María.', 'Como pan (integral) cada mañana.', 'Mi madre - que es profesora - come queso.', '¿Quieres un huevo?']) {
+    const fake = backend();
+    const response = await call(fake.client, 'create_lesson', { name: 'Words', learning_mode: 'language', cards: [{ term: 'queso', definition: 'cheese', language_data: { example } }] });
+    assert(response.includes('cards_created'), `${example}: ${response}`);
+  }
+});
+
+Deno.test('offers the app’s whole set of cover colours and symbols', async () => {
+  const fake = backend();
+  for (const style of ['v1:stone:sparkle', 'v1:teal:flask', 'v1:butter:calculator']) {
+    const response = await call(fake.client, 'create_lesson', { name: 'Covered', cover_style: style });
+    assert(response.includes('cards_created') && fake.rpcCalls.at(-1)!.p_cover_style === style, `${style}: ${response}`);
+  }
+  const unknown = await call(fake.client, 'create_lesson', { name: 'Covered', cover_style: 'v1:neon:skull' });
+  assert(!unknown.includes('cards_created'), unknown);
+});
+
 Deno.test('lists all lessons across stable pages', async () => {
   const fake = backend('user-a', 3);
   const first = await call(fake.client, 'list_lessons', { limit: 2 });
   assert(first.includes('Test 0') && first.includes('Test 1') && !first.includes('Test 2') && first.includes('next_offset\\":2'), first);
   const second = await call(fake.client, 'list_lessons', { limit: 2, offset: 2 });
   assert(second.includes('Test 2') && !second.includes('Test 0') && second.includes('next_offset\\":null'), second);
+});
+
+Deno.test('accepts language card kind and rejects invalid values', async () => {
+  const fake = backend();
+  for (const kind of ['word', 'phrase', 'grammar']) {
+    const response = await call(fake.client, 'create_lesson', { name: 'Italian', learning_mode: 'language', cards: [{ term: 'ciao', definition: 'hello', language_data: { kind } }] });
+    assert(response.includes('cards_created'), response);
+    const cards = fake.rpcCalls.at(-1)!.p_cards as Array<{ language_data: { kind: string } }>;
+    assert(cards[0].language_data.kind === kind, 'language kind was not sent to the database');
+  }
+  const invalid = await call(fake.client, 'create_lesson', { name: 'Italian', learning_mode: 'language', cards: [{ term: 'ciao', definition: 'hello', language_data: { kind: 'invalid' } }] });
+  assert(invalid.includes('isError') && fake.rpcCalls.length === 3, invalid);
+});
+
+Deno.test('enforces the app display-unit limit for Chinese and Latin options', async () => {
+  const fake = backend();
+  const chinese = (count: number) => ({ card_id: lessonId, card_revision: lessonId, question_type: 'mcq', question_text: '选择正确答案', options: ['中'.repeat(count), '细胞分裂', '水分蒸发', '岩石形成', '动物消化'], correct_answer: '中'.repeat(count) });
+  const latin = (count: number) => ({ card_id: lessonId, card_revision: lessonId, question_type: 'mcq', question_text: 'Choose the answer', options: ['x'.repeat(count), 'Second', 'Third', 'Fourth', 'Fifth'], correct_answer: 'x'.repeat(count) });
+  for (const question of [chinese(30), latin(60)]) {
+    const response = await call(fake.client, 'add_practice_questions', { lesson_id: lessonId, questions: [question] });
+    assert(response.includes('questions_created'), response);
+  }
+  for (const question of [chinese(31), latin(61)]) {
+    const response = await call(fake.client, 'add_practice_questions', { lesson_id: lessonId, questions: [question] });
+    assert(response.includes('60 display units') && response.includes('isError'), response);
+  }
+  assert(fake.rpcCalls.length === 2, 'overlong options reached the database');
+});
+
+Deno.test('hides unexpected database exception details', async () => {
+  const client = { from() { throw new Error('synthetic-sensitive-provider-error'); } } as unknown as SupabaseClient;
+  const response = await call(client, 'list_lessons', {});
+  assert(response.includes('inspect it before retrying'), response);
+  assert(!response.includes('synthetic-sensitive-provider-error'), 'provider error leaked');
 });

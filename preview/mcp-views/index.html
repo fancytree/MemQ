@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemQ view host</title>
+<!--
+  A stand-in for an MCP Apps host, for looking at MemQ's views locally. It plays
+  the host's half of the protocol, answers the view's tool calls from made-up
+  lessons, and logs everything the view asks for. Nothing here reaches a server.
+
+  Serve the repository root (the "mcp-views" launch configuration) and open
+  /preview/mcp-views/. The colours given to the view are approximations of a
+  host's, not any host's real values.
+-->
+<style>
+  :root { --page: #f5f4ed; --ink: #141413; --muted: #73726c; --line: #d1cfc5; --panel: #ffffff; }
+  :root[data-theme="dark"] { --page: #262624; --ink: #faf9f5; --muted: #9c9a92; --line: #4d4c48; --panel: #30302e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header label { display: flex; gap: 6px; align-items: center; }
+  select, button { font: inherit; }
+  main { display: flex; gap: 24px; padding: 24px 16px; align-items: flex-start; flex-wrap: wrap; }
+  #chat { flex: none; display: flex; flex-direction: column; gap: 12px; max-width: 100%; }
+  .bubble { align-self: flex-end; max-width: 85%; background: var(--line); border-radius: 12px; padding: 8px 12px; }
+  #frame-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+  iframe { display: block; width: 100%; border: 0; height: 120px; }
+  #log { flex: 1; min-width: 280px; }
+  #log h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+  #log ol { margin: 0; padding-left: 20px; }
+  #log li { margin-bottom: 6px; word-break: break-word; }
+  #log code { font-size: 12px; color: var(--muted); }
+  #full { position: fixed; inset: 0; display: none; flex-direction: column; background: var(--page); z-index: 10; }
+  #full.on { display: flex; }
+  #full .bar { display: flex; justify-content: space-between; align-items: center; height: 52px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #full .bar button { width: 44px; height: 44px; border: 0; background: none; color: var(--ink); font-size: 20px; cursor: pointer; }
+  #full .slot { flex: 1; }
+  /* Fullscreen restyles the frame where it is: moving an iframe reloads it. */
+  #frame-wrap.fullscreen { position: fixed; top: 52px; bottom: 77px; left: 0; right: 0; z-index: 11; border: 0; border-radius: 0; }
+  #frame-wrap.fullscreen iframe { height: 100% !important; }
+  #full .composer { padding: 12px 16px 20px; border-top: 1px solid var(--line); }
+  #full .composer div { height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: flex; align-items: center; padding: 0 16px; max-width: 760px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <label>Case
+    <select id="case">
+      <option value="new">New lesson</option>
+      <option value="new-deadline">New lesson, with a deadline</option>
+      <option value="existing">A lesson they have, one repeat</option>
+      <option value="saved">Drawn again after saving</option>
+      <option value="edit">Edit a card</option>
+      <option value="edit-saved">Edit, drawn again after saving</option>
+      <option value="lessons">Change lessons</option>
+      <option value="lessons-many">Change many lessons</option>
+      <option value="lessons-saved">Lessons, drawn again after saving</option>
+      <option value="lessons-deadline">Set and clear deadlines</option>
+      <option value="delete-lessons">Delete lessons</option>
+      <option value="delete-lessons-many">Delete many lessons</option>
+      <option value="delete-cards">Delete cards from two lessons</option>
+      <option value="delete-one">Delete one lesson</option>
+      <option value="delete-gone">Delete, drawn again after deleting</option>
+      <option value="move-cards">Move cards from two lessons</option>
+      <option value="move-merge">Merge a lesson into another</option>
+      <option value="move-gone">Move, drawn again after moving</option>
+      <option value="cards-edit">Edit several cards</option>
+      <option value="cards-edit-language">Edit language cards</option>
+      <option value="cards-edit-many">Edit many cards</option>
+      <option value="cards-edit-saved">Edit cards, drawn again after saving</option>
+      <option value="questions">New questions</option>
+      <option value="questions-many">New questions, many cards</option>
+      <option value="questions-changed">New questions, one card changed since</option>
+      <option value="questions-saved">New questions, drawn again after saving</option>
+      <option value="show-all">Show all lessons</option>
+      <option value="show-some">Show some lessons</option>
+      <option value="show-none">Show lessons, none yet</option>
+      <option value="show-lesson">Show one lesson</option>
+      <option value="show-lesson-empty">Show one lesson, no cards</option>
+    </select>
+  </label>
+  <label>Theme <select id="theme"><option>light</option><option>dark</option></select></label>
+  <label>Width <select id="width"><option value="680">Desktop chat</option><option value="390">Phone</option><option value="900">Wide panel</option></select></label>
+  <label><input type="checkbox" id="opens-in-panel"> Host opens it in the panel</label>
+  <label><input type="checkbox" id="offer-full" checked> Fullscreen offered</label>
+  <label><input type="checkbox" id="fail"> Next save fails</label>
+  <button id="reload" type="button">Draw again</button>
+</header>
+<main>
+  <section id="chat">
+    <div class="bubble" id="asked"></div>
+    <div id="frame-wrap"></div>
+  </section>
+  <section id="log"><h2>What the view asked the host for</h2><ol id="entries"></ol></section>
+</main>
+<div id="full">
+  <div class="bar"><b>MemQ</b><button id="close-full" type="button" aria-label="Close">×</button></div>
+  <div class="slot" id="full-slot"></div>
+  <div class="composer"><div>Reply…</div></div>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const question = (term) => [
+    { question_type: 'mcq', question_text: `Which describes ${term}?`, options: [`About ${term}`, 'Cold steeping', 'A paper cone', 'A metal basket', 'A cloth bag'], correct_answer: `About ${term}` },
+    { question_type: 'fill_blank', question_text: `Name the method: ${term}.`, correct_answer: term },
+  ];
+  const card = (term, definition) => ({ term, definition, questions: question(term) });
+  const drafted = [
+    card('Siphon', 'Vapour pressure moves water up, then a vacuum draws it back.'),
+    card('Turkish coffee', 'Very fine grounds simmered unfiltered in a small pot.'),
+    card('Drip machine', 'Heated water showers over grounds in a basket filter.'),
+    card('Cold brew', 'Grounds steeped in cold water for many hours.'),
+    card('AeroPress', 'A short steep, then air pressure pushes the water through.'),
+  ];
+
+  /** A deadline as the app stores one: noon on that day, where the person is. */
+  const inDays = (days) => { const at = new Date(); at.setDate(at.getDate() + days); at.setHours(12, 0, 0, 0); return at.toISOString(); };
+  let store;
+  function reset(which) {
+    store = {
+      lessons: [
+        { id: 'a6f1c2d3-0000-4000-8000-000000000001', name: 'Coffee brewing methods', description: null, learning_mode: 'knowledge', cover_style: null },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000002', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf', deadline: inDays(5) },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000003', name: 'Cafe business basics', description: null, learning_mode: 'knowledge', cover_style: 'v1:sky:briefcase' },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000004', name: 'Italian at the bar', description: null, learning_mode: 'language', cover_style: null },
+        ...['Espresso drinks', 'Latte art', 'Roasting', 'Tea basics'].map((name, i) => ({ id: `a6f1c2d3-0000-4000-8000-00000000001${i}`, name, description: null, learning_mode: 'knowledge', cover_style: null })),
+      ],
+      cards: { 'a6f1c2d3-0000-4000-8000-000000000001': ['French press', 'Moka pot', 'Cold brew'] },
+      // Cards as list_cards gives them, for deleting.
+      rows: {
+        'a6f1c2d3-0000-4000-8000-000000000001': [
+          ['French press', 'Coarse grounds steeped, then pressed with a mesh plunger.'], ['Moka pot', 'Steam pressure pushes water up through the grounds.'],
+          ['Cold brew', 'Grounds steeped in cold water for many hours.'], ['Siphon', 'Vapour pressure moves water up, then a vacuum draws it back.'],
+        ].map(([term, definition], i) => ({ id: `c0ffee00-0000-4000-8000-00000000010${i}`, term, definition })),
+        'a6f1c2d3-0000-4000-8000-000000000004': [['Un caffè', 'An espresso.'], ['Il conto', 'The bill.']]
+          .map(([term, definition], i) => ({ id: `c0ffee00-0000-4000-8000-00000000040${i}`, term, definition })),
+      },
+    };
+    if (which === 'delete-gone') store.lessons = store.lessons.filter((lesson) => !DELETE_LESSONS.includes(lesson.id));
+    if (which === 'saved') store.cards['a6f1c2d3-0000-4000-8000-000000000001'].push(...drafted.map((c) => c.term));
+    store.card = { id: 'c0ffee00-0000-4000-8000-000000000001', term: 'French press', definition: 'Coarse grounds steeped, then pressed with a mesh plunger.', explanation: null, language_data: null, content_revision: 'r1' };
+    if (which === 'edit-saved') Object.assign(store.card, { definition: EDIT.definition, content_revision: 'r2' });
+    if (which === 'lessons-saved') for (const item of lessonEdits('lessons')) Object.assign(store.lessons.find((l) => l.id === item.lesson_id), saveLesson(item));
+  }
+  const EDIT = { definition: 'Coarse grounds steeped four minutes, then pressed with a mesh plunger.', explanation: 'Longer than four minutes turns it bitter; the coarse grind is what keeps grit out of the cup.' };
+  const editing = () => $('case').value.startsWith('edit');
+
+  // A picture an AI drew, as the draft's signed link would show it.
+  const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b2a20"/><circle cx="32" cy="36" r="17" fill="#f1e3cf"/><circle cx="32" cy="36" r="12" fill="#7a4a2a"/><path d="M26 22c0-5 6-5 6-10M34 22c0-5 6-5 6-10" stroke="#f1e3cf" stroke-width="3" fill="none" stroke-linecap="round"/></svg>')}`;
+  // Pictures an AI drew for other lessons' subjects, by the name the draft gave each.
+  const svg = (body) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${body}</svg>`)}`;
+  const PICTURES = {
+    '5f0c2b1e-7d3a-4c8e-9b21-0a6d4e8f1c33.svg': PICTURE,
+    // Brewing coffee at home: a pour-over dripping into its jug.
+    '1a2b3c4d-0000-4000-8000-000000000001.svg': svg('<rect width="64" height="64" fill="#d9ecf5"/><path d="M16 14h32l-12 16h-8z" fill="#f4f1ea" stroke="#3a2a22" stroke-width="2" stroke-linejoin="round"/><path d="M32 31v6" stroke="#6b4226" stroke-width="3" stroke-linecap="round"/><path d="M20 40h24v8a8 8 0 0 1-8 8h-8a8 8 0 0 1-8-8z" fill="#ffffff" stroke="#3a2a22" stroke-width="2"/><path d="M22 46h20v2a6 6 0 0 1-6 6h-8a6 6 0 0 1-6-6z" fill="#6b4226"/>'),
+    // Coffee origins: a branch of ripe coffee cherries.
+    '1a2b3c4d-0000-4000-8000-000000000002.svg': svg('<rect width="64" height="64" fill="#e3efd9"/><path d="M8 50C22 40 36 30 56 12" stroke="#4f6b3a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M22 40c-8-2-12-10-10-16 8 2 12 8 10 16zM40 26c2-8 10-12 16-10-2 8-8 12-16 10z" fill="#6f9a4e"/><circle cx="30" cy="40" r="6" fill="#c0392b"/><circle cx="38" cy="36" r="6" fill="#d9483a"/><circle cx="33" cy="30" r="5" fill="#a93226"/>'),
+    // Italian at the bar: an espresso on its saucer, before the flag's colours.
+    '1a2b3c4d-0000-4000-8000-000000000004.svg': svg('<rect width="22" height="64" fill="#3f9a5c"/><rect x="21" width="22" height="64" fill="#f7f3ea"/><rect x="42" width="22" height="64" fill="#d24a43"/><ellipse cx="32" cy="48" rx="20" ry="5" fill="#ffffff" stroke="#3a2a22" stroke-width="2"/><path d="M19 28h26v10a10 10 0 0 1-10 10h-6a10 10 0 0 1-10-10z" fill="#ffffff" stroke="#3a2a22" stroke-width="2"/><path d="M45 31h3a4 4 0 0 1 0 8h-4" fill="none" stroke="#3a2a22" stroke-width="2"/><ellipse cx="32" cy="29" rx="12" ry="2.5" fill="#6b4226"/>'),
+    // Espresso drinks: a short shot with its crema.
+    '1a2b3c4d-0000-4000-8000-000000000010.svg': svg('<rect width="64" height="64" fill="#f3dfb8"/><path d="M18 24h28l-3 22a6 6 0 0 1-6 5H27a6 6 0 0 1-6-5z" fill="#4a2c1c"/><path d="M18 24h28l-1 6H19z" fill="#c98b4a"/><path d="M46 29h3a5 5 0 0 1 0 10h-4" fill="none" stroke="#4a2c1c" stroke-width="3"/>'),
+    // Latte art: a cup from above, with a heart poured in the milk.
+    '1a2b3c4d-0000-4000-8000-000000000011.svg': svg('<rect width="64" height="64" fill="#d8c3e6"/><circle cx="32" cy="32" r="22" fill="#ffffff"/><circle cx="32" cy="32" r="17" fill="#b57a4a"/><path d="M32 42c-9-6-12-10-12-14a5 5 0 0 1 10-2l2 3 2-3a5 5 0 0 1 10 2c0 4-3 8-12 14z" fill="#f6ead8"/>'),
+    // Roasting: beans turning dark over a flame.
+    '1a2b3c4d-0000-4000-8000-000000000012.svg': svg('<rect width="64" height="64" fill="#2e211b"/><path d="M32 56c-10 0-14-7-12-14 2 4 5 5 7 4-3-6 1-13 8-17-1 6 3 9 6 12 2-2 2-5 1-8 5 5 6 11 4 16-2 4-7 7-14 7z" fill="#f08a3c"/><ellipse cx="22" cy="18" rx="6" ry="8" transform="rotate(-25 22 18)" fill="#8b5a32"/><ellipse cx="42" cy="16" rx="6" ry="8" transform="rotate(20 42 16)" fill="#5a3520"/><path d="M19 13c3 3 3 7 6 10M39 11c3 3 2 7 5 10" stroke="#2e211b" stroke-width="1.5" fill="none"/>'),
+    // Tea basics: a teapot.
+    '1a2b3c4d-0000-4000-8000-000000000013.svg': svg('<rect width="64" height="64" fill="#cfe9e2"/><ellipse cx="30" cy="38" rx="16" ry="13" fill="#2f7d6d"/><path d="M14 36c-6-2-9 2-8 6l6 2" fill="none" stroke="#2f7d6d" stroke-width="3"/><path d="M46 34c6-6 10-4 10 0" fill="none" stroke="#2f7d6d" stroke-width="3"/><rect x="24" y="20" width="12" height="6" rx="3" fill="#2f7d6d"/><circle cx="30" cy="18" r="3" fill="#2f7d6d"/><path d="M22 40h16" stroke="#cfe9e2" stroke-width="2"/>'),
+  };
+  function lessonEdits(which) {
+    const drawn = (n) => `1a2b3c4d-0000-4000-8000-0000000000${n}.svg`;
+    const edits = [
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000001', name: 'Brewing coffee at home', description: 'Eight ways to brew, and what each one does to the cup.', cover_picture: drawn('01') },
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000002', cover_picture: drawn('02') },
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000003', cover_picture: '5f0c2b1e-7d3a-4c8e-9b21-0a6d4e8f1c33.svg' },
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000004', cover_picture: drawn('04'), description: null },
+    ];
+    if (which === 'lessons-deadline') return [
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000001', deadline: inDays(16) },
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000002', deadline: null },
+    ];
+    if (which === 'lessons-many') edits.push(...['0', '1', '2', '3'].map((i) => ({ lesson_id: `a6f1c2d3-0000-4000-8000-00000000001${i}`, cover_picture: drawn(`1${i}`) })));
+    return edits;
+  }
+  function saveLesson(item) {
+    const changes = { ...item };
+    delete changes.lesson_id;
+    if ('cover_picture' in changes) { changes.cover_style = `v2:image:user/${item.lesson_id}/${changes.cover_picture}`; delete changes.cover_picture; }
+    return changes;
+  }
+  const lessonsCase = () => $('case').value.startsWith('lessons');
+  const deleting = () => $('case').value.startsWith('delete');
+  const moving = () => $('case').value.startsWith('move');
+  const editingMany = () => $('case').value.startsWith('cards-');
+  const updatingQuestions = () => $('case').value.startsWith('questions');
+  const showing = () => $('case').value.startsWith('show');
+  /** What draft_question_update gives the view; `store.needing` is what
+   *  list_cards_needing_questions would say now. */
+  function questionUpdate(which) {
+    editRows();
+    const rows = store.rows[BREWING].slice(0, which === 'questions-many' ? 9 : 3);
+    const { name, learning_mode, cover_style } = store.lessons[0];
+    store.needing = new Map(rows.map((row) => [row.id, row.content_revision]));
+    if (which === 'questions-changed') store.needing.set(rows[1].id, 'r9');
+    if (which === 'questions-saved') store.needing.clear();
+    return {
+      lesson: { id: BREWING, name, learning_mode, cover_style, cover_url: null },
+      cards: rows.map((row) => ({ card_id: row.id, card_revision: row.content_revision, term: row.term, definition: row.definition, questions: question(row.term) })),
+    };
+  }
+  const ITALIAN = 'a6f1c2d3-0000-4000-8000-000000000004';
+  /** Cards as list_cards gives them, for editing several at once. */
+  function editRows() {
+    const row = (lesson, i, term, definition, explanation = null, language_data = null) => ({ id: `ed170000-0000-4000-8000-0000000${lesson === ITALIAN ? 2 : 1}000${i}`, term, definition, explanation, language_data, content_revision: 'r1' });
+    store.rows[BREWING] = [
+      row(BREWING, 0, 'French press', 'Grounds steeped, then pressed.'),
+      row(BREWING, 1, 'Moka', 'Steam pressure pushes water up.', 'Named after the Yemeni port of Mocha.'),
+      row(BREWING, 2, 'Pour over', 'Water poured over grounds in a filter cone.'),
+      row(BREWING, 3, 'Cold brew', 'Grounds steeped in cold water.', 'Smoother because cold water pulls out fewer bitter compounds.'),
+      ...['Siphon', 'AeroPress', 'Chemex', 'Drip machine', 'Turkish coffee'].map((term, i) => row(BREWING, 4 + i, term, `How ${term} works.`)),
+    ];
+    store.rows[ITALIAN] = [
+      row(ITALIAN, 0, 'Un caffè', 'An espresso.', null, { kind: 'phrase', language_code: 'it-IT', pronunciation: 'un kafˈfɛ', example: 'Un caffè.' }),
+      row(ITALIAN, 1, 'Il conto', 'The bill.', null, { kind: 'phrase', language_code: 'it-IT', pronunciation: 'il ˈkonto', example: 'Il conto.' }),
+    ];
+  }
+  /** What draft_card_edits gives the view. */
+  function cardEdits(which) {
+    const lessonId = which === 'cards-edit-language' ? ITALIAN : BREWING;
+    const { name, learning_mode, cover_style } = store.lessons.find((l) => l.id === lessonId);
+    const rows = store.rows[lessonId];
+    const edits = which === 'cards-edit-language'
+      ? [{ language_data: { example: 'Un caffè, per favore.' } }, { language_data: { example: 'Il conto, per favore.', pronunciation: 'il ˈkon.to' } }]
+      : [
+        { term: 'Moka pot' },
+        { definition: 'Coarse grounds steeped four minutes, then pressed with a mesh plunger.' },
+        { explanation: 'A slow, steady pour keeps the bed even, so no grounds are left dry.' },
+        { explanation: null },
+        ...(which === 'cards-edit-many' ? rows.slice(4).map((card) => ({ definition: `${card.definition} Rewritten to be clearer.` })) : []),
+      ];
+    const order = which === 'cards-edit-language' ? [0, 1] : [1, 0, 2, 3, 4, 5, 6, 7, 8];
+    return {
+      lesson: { id: lessonId, name, learning_mode, cover_style, cover_url: null },
+      cards: edits.map((changes, i) => ({ ...rows[order[i]], changes, questions: question(rows[order[i]].term) })),
+    };
+  }
+  const BREWING = 'a6f1c2d3-0000-4000-8000-000000000001';
+  const ESPRESSO = 'a6f1c2d3-0000-4000-8000-000000000010';
+  const LATTE = 'a6f1c2d3-0000-4000-8000-000000000011';
+  /** Cards in the espresso and latte lessons, to move into brewing. */
+  function moveRows() {
+    store.rows[ESPRESSO] = [['Ristretto', 'A short shot with less water.'], ['Lungo', 'A long shot with more water.'], ['Moka pot', 'Stovetop pressure brewer.'], ['Doppio', 'A double shot.'], ['Crema', 'The foam on top of a shot.'], ['Portafilter', 'The handle that holds the grounds.'], ['Tamping', 'Pressing the grounds level.']]
+      .map(([term, definition], i) => ({ id: `c0ffee00-0000-4000-8000-00000000050${i}`, term, definition }));
+    store.rows[LATTE] = [['Rosetta', 'A leaf pattern poured in milk.'], ['Microfoam', 'Silky steamed milk with tiny bubbles.']]
+      .map(([term, definition], i) => ({ id: `c0ffee00-0000-4000-8000-00000000060${i}`, term, definition }));
+  }
+  /** What draft_card_moves gives the view. */
+  function moves(which) {
+    const view = (id) => { const { name, learning_mode, cover_style } = store.lessons.find((l) => l.id === id); return { id, name, learning_mode, cover_style, cover_url: null }; };
+    const have = new Set(store.rows[BREWING].map((row) => row.term.toLowerCase()));
+    const card = (row, lesson) => ({ ...row, lesson_id: lesson, already_in_lesson: have.has(row.term.toLowerCase()) });
+    if (which === 'move-merge') return { target: view(BREWING), from: view(ESPRESSO), lessons: [view(ESPRESSO)], cards: store.rows[ESPRESSO].map((row) => card(row, ESPRESSO)) };
+    return { target: view(BREWING), from: null, lessons: [view(ESPRESSO), view(LATTE)], cards: [...store.rows[ESPRESSO].slice(0, 2).map((row) => card(row, ESPRESSO)), card(store.rows[ESPRESSO][2], ESPRESSO), ...store.rows[LATTE].map((row) => card(row, LATTE))] };
+  }
+  const DELETE_LESSONS = ['a6f1c2d3-0000-4000-8000-000000000001', 'a6f1c2d3-0000-4000-8000-000000000002', 'a6f1c2d3-0000-4000-8000-000000000003', 'a6f1c2d3-0000-4000-8000-000000000004'];
+  const CARD_COUNTS = [12, 30, 8, 0, 5, 1, 22, 9];
+  /** What confirm_delete gives the view. */
+  function deletion(which) {
+    if (which === 'delete-cards') {
+      const one = store.rows['a6f1c2d3-0000-4000-8000-000000000001'];
+      const two = store.rows['a6f1c2d3-0000-4000-8000-000000000004'];
+      const cards = [one[0], one[2], one[3], two[1]].map((card, i) => ({ ...card, lesson_id: i < 3 ? 'a6f1c2d3-0000-4000-8000-000000000001' : 'a6f1c2d3-0000-4000-8000-000000000004' }));
+      const lessons = [store.lessons[0], store.lessons[3]].map(({ id, name, learning_mode, cover_style }) => ({ id, name, learning_mode, cover_style, cover_url: null }));
+      return { kind: 'cards', cards, lessons };
+    }
+    const ids = which === 'delete-one' ? [DELETE_LESSONS[2]] : which === 'delete-lessons-many' ? store.lessons.map((lesson) => lesson.id) : DELETE_LESSONS;
+    return {
+      kind: 'lessons',
+      lessons: ids.map((id) => {
+        const at = store.lessons.findIndex((lesson) => lesson.id === id);
+        const { name, learning_mode, cover_style } = store.lessons[at];
+        // One has a picture for a cover.
+        const picture = at === 2;
+        return { id, name, learning_mode, cover_style: picture ? `v2:image:user/${id}/5f0c2b1e-7d3a-4c8e-9b21-0a6d4e8f1c33.svg` : cover_style, cover_url: picture ? PICTURE : null, cards: CARD_COUNTS[at] };
+      }),
+    };
+  }
+
+  /** As show_lessons gives them: every lesson, or the coffee ones the AI picked. */
+  function shownLessons(which) {
+    if (which === 'show-none') return { lessons: [], more: false };
+    const soon = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const extra = {
+      'a6f1c2d3-0000-4000-8000-000000000001': { cards: 12, description: 'Eight ways to brew, and what each one does to the cup.', deadline: soon(5) },
+      'a6f1c2d3-0000-4000-8000-000000000002': { cards: 30, cover_style: 'v2:image:user/a6f1c2d3-0000-4000-8000-000000000002/1a2b3c4d-0000-4000-8000-000000000002.svg', cover_url: PICTURES['1a2b3c4d-0000-4000-8000-000000000002.svg'] },
+      'a6f1c2d3-0000-4000-8000-000000000003': { cards: 8, cover_style: 'v2:image:user/a6f1c2d3-0000-4000-8000-000000000003/5f0c2b1e-7d3a-4c8e-9b21-0a6d4e8f1c33.svg', cover_url: PICTURE, deadline: soon(-3) },
+      'a6f1c2d3-0000-4000-8000-000000000004': { cards: 24, description: 'Ordering, paying and small talk at an Italian bar.', deadline: soon(1) },
+      'a6f1c2d3-0000-4000-8000-000000000010': { cards: 6 },
+      'a6f1c2d3-0000-4000-8000-000000000011': { cards: 0 },
+    };
+    for (const lesson of store.lessons) Object.assign(lesson, { deadline: null, cover_url: null, cards: 4, ...extra[lesson.id] });
+    const all = store.lessons;
+    // The brewing lesson's twelve cards, for opening it.
+    const methods = ['French press', 'Moka pot', 'Cold brew', 'Siphon', 'Pour-over', 'AeroPress', 'Chemex', 'Turkish coffee', 'Espresso', 'Drip machine', 'Clever dripper', 'Percolator'];
+    store.rows['a6f1c2d3-0000-4000-8000-000000000001'] = methods.map((term, i) => ({ id: `c0ffee00-0000-4000-8000-0000000002${String(i).padStart(2, '0')}`, term, definition: `How ${term.toLowerCase()} brews, in a line.` }));
+    // The rest have cards of their own, as many as they say.
+    for (const lesson of all) if (!store.rows[lesson.id] || store.rows[lesson.id].length !== lesson.cards) {
+      store.rows[lesson.id] = Array.from({ length: lesson.cards }, (_, i) => ({ id: `${lesson.id.slice(0, 24)}${lesson.id.slice(-4)}${String(i).padStart(8, '0')}`, term: `${lesson.name}, card ${i + 1}`, definition: 'What it means, in a line.' }));
+    }
+    if (which.startsWith('show-lesson')) {
+      const lesson = which === 'show-lesson-empty' ? all.find((one) => one.cards === 0) : all[0];
+      return { lesson: shownLesson(lesson), cards: store.rows[lesson.id], more: false };
+    }
+    const lessons = which === 'show-some' ? all.filter((lesson) => /coffee|cafe|espresso|latte|roast/i.test(lesson.name)).slice(0, 4) : all;
+    return { lessons: lessons.map(shownLesson), more: false, all: which !== 'show-some' };
+  }
+  function draft(which) {
+    if (which.startsWith('show')) return shownLessons(which);
+    if (which.startsWith('questions')) return questionUpdate(which);
+    if (which.startsWith('cards-')) {
+      editRows();
+      const shown = cardEdits(which === 'cards-edit-saved' ? 'cards-edit' : which);
+      if (which === 'cards-edit-saved') for (const card of shown.cards) Object.assign(store.rows[shown.lesson.id].find((row) => row.id === card.id), card.changes, { content_revision: 'r2' });
+      return shown;
+    }
+    if (which.startsWith('move')) {
+      reset('move-cards');
+      moveRows();
+      const shown = moves(which === 'move-gone' ? 'move-cards' : which);
+      reset(which);
+      moveRows();
+      if (which === 'move-gone') for (const card of shown.cards) { store.rows[card.lesson_id] = store.rows[card.lesson_id].filter((row) => row.id !== card.id); store.rows[BREWING].push({ id: card.id, term: card.term, definition: card.definition }); }
+      return shown;
+    }
+    if (which.startsWith('delete')) {
+      // As confirm_delete read them, before anything was deleted.
+      reset('delete-lessons');
+      const shown = deletion(which === 'delete-gone' ? 'delete-lessons' : which);
+      reset(which);
+      return shown;
+    }
+    if (which.startsWith('lessons')) {
+      // As the draft returns it after reading the lessons as they were.
+      reset('lessons');
+      const drafted = lessonEdits(which).map((item) => {
+        const lesson = { ...store.lessons.find((l) => l.id === item.lesson_id) };
+        const changes = { ...item };
+        delete changes.lesson_id;
+        return { ...lesson, cover_url: null, changes, picture_url: changes.cover_picture ? PICTURES[changes.cover_picture] ?? PICTURE : null };
+      });
+      reset(which);
+      return { lessons: drafted };
+    }
+    if (which.startsWith('edit')) {
+      const lesson = store.lessons[0];
+      return { lesson: { id: lesson.id, name: lesson.name, cover_style: lesson.cover_style }, card: { ...store.card, content_revision: 'r1', definition: 'Coarse grounds steeped, then pressed with a mesh plunger.' },
+        changes: { ...EDIT }, questions: question('French press') };
+    }
+    const existing = !which.startsWith('new');
+    const target = existing
+      ? { kind: 'existing', lesson_id: store.lessons[0].id, lesson_name: store.lessons[0].name, learning_mode: 'knowledge' }
+      : { kind: 'new', name: 'Coffee at home', learning_mode: 'knowledge', ...(which === 'new-deadline' ? { deadline: inDays(20) } : {}) };
+    const have = new Set((existing ? store.cards[store.lessons[0].id] : []).map((t) => t.toLowerCase()));
+    return { target, cards: drafted.map((c, i) => ({ id: `d${i + 1}`, ...c, already_in_lesson: have.has(c.term.toLowerCase()) })) };
+  }
+
+  const LIGHT = {
+    '--color-background-primary': '#ffffff', '--color-background-secondary': '#f5f4ed', '--color-text-primary': '#141413',
+    '--color-text-secondary': '#3d3d3a', '--color-text-tertiary': '#73726c', '--color-text-danger': '#b53333',
+    '--color-border-primary': '#c9c7bd', '--color-border-secondary': '#e8e6dc', '--font-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  };
+  const DARK = {
+    '--color-background-primary': '#30302e', '--color-background-secondary': '#262624', '--color-text-primary': '#faf9f5',
+    '--color-text-secondary': '#c2c0b6', '--color-text-tertiary': '#9c9a92', '--color-text-danger': '#f09595',
+    '--color-border-primary': '#5d5c57', '--color-border-secondary': '#3e3e38', '--font-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  };
+
+  let frame;
+  let mode = 'inline';
+  const theme = () => $('theme').value;
+  const context = () => ({
+    theme: theme(), displayMode: mode, platform: $('width').value === '390' ? 'mobile' : 'web',
+    availableDisplayModes: $('offer-full').checked ? ['inline', 'fullscreen'] : ['inline'],
+    containerDimensions: { width: Number($('width').value), maxHeight: 2000 },
+    styles: { variables: theme() === 'dark' ? DARK : LIGHT },
+  });
+
+  function log(what, detail) {
+    const li = document.createElement('li');
+    li.textContent = what + ' ';
+    if (detail !== undefined) { const code = document.createElement('code'); code.textContent = JSON.stringify(detail); li.append(code); }
+    $('entries').prepend(li);
+  }
+  const post = (message) => frame.contentWindow.postMessage({ jsonrpc: '2.0', ...message }, '*');
+
+  /** A lesson as show_lessons draws it, counted from the cards it has now. */
+  const shownLesson = (lesson) => ({ ...lesson, cards: (store.rows[lesson.id] || []).length });
+  function answerTool(name, args) {
+    // What the lesson views read for themselves: drawn results, as the server sends them.
+    if (name === 'show_lessons') {
+      const lessons = (args.lesson_ids ? args.lesson_ids.map((id) => store.lessons.find((lesson) => lesson.id === id)).filter(Boolean) : store.lessons).map(shownLesson);
+      return { shown: true, lessons: lessons.length, __shown: { lessons, more: false, all: !args.lesson_ids } };
+    }
+    if (name === 'show_lesson') {
+      const lesson = store.lessons.find((one) => one.id === args.lesson_id);
+      if (!lesson) return { error: 'Lesson not found or not accessible.' };
+      return { shown: true, lesson_id: lesson.id, __shown: { lesson: shownLesson(lesson), cards: store.rows[lesson.id] || [], more: false } };
+    }
+    if (name === 'draft_card_moves' && showing()) {
+      const has = new Set((store.rows[args.to_lesson_id] || []).map((row) => row.term.trim().toLowerCase()));
+      const cards = (store.rows[args.from_lesson_id] || []).map((row) => ({ ...row, already_in_lesson: has.has(row.term.trim().toLowerCase()) }));
+      return { shown: true, moved: false, __shown: { cards } };
+    }
+    if (name === 'list_lessons') return { lessons: store.lessons, next_offset: null };
+    if (name === 'update_lessons') {
+      const failing = $('fail').checked;
+      $('fail').checked = false;
+      // One lesson is refused, the rest saved: each is saved on its own.
+      const results = args.lessons.map((item, index) => {
+        if (failing && index === 0) return { lesson_id: item.lesson_id, saved: false, error: 'The lesson could not be saved.' };
+        const lesson = store.lessons.find((l) => l.id === item.lesson_id);
+        Object.assign(lesson, saveLesson(item));
+        return { lesson_id: item.lesson_id, saved: true, lesson };
+      });
+      return { lessons_saved: results.filter((r) => r.saved).length, results };
+    }
+    if (name === 'list_cards_needing_questions') {
+      const rows = store.rows[BREWING].filter((row) => store.needing.has(row.id)).map((row) => ({ ...row, content_revision: store.needing.get(row.id) }));
+      return { lesson_id: BREWING, lesson_name: store.lessons[0].name, cards: rows };
+    }
+    if (name === 'replace_card_questions') {
+      if ($('fail').checked) { $('fail').checked = false; return { error: 'The question update result is unknown.' }; }
+      if (args.cards.some((card) => store.needing.get(card.card_id) !== card.card_revision)) return { error: 'Card changed or not found; reload it before replacing its questions' };
+      for (const card of args.cards) store.needing.delete(card.card_id);
+      return { lesson_id: BREWING, cards_updated: args.cards.length, questions_created: args.cards.length * 2 };
+    }
+    if (name === 'update_cards_with_practice') {
+      const failing = $('fail').checked;
+      $('fail').checked = false;
+      const results = args.cards.map((item, index) => {
+        if (failing && index === 0) return { card_id: item.card_id, saved: false, error: 'The card changed since this edit was drafted. Draft it again.' };
+        const row = store.rows[args.lesson_id].find((r) => r.id === item.card_id);
+        const { card_id, card_revision, questions, ...changes } = item;
+        if ('language_data' in changes && changes.language_data) changes.language_data = { ...(row.language_data || {}), ...changes.language_data };
+        Object.assign(row, changes, { content_revision: `r${Date.now()}` });
+        return { card_id, saved: true, card: row };
+      });
+      return { lesson_id: args.lesson_id, cards_saved: results.filter((r) => r.saved).length, results };
+    }
+    if (name === 'move_cards') {
+      if ($('fail').checked) { $('fail').checked = false; return { error: 'The card move result is unknown.' }; }
+      const moved = [];
+      for (const [lesson, rows] of Object.entries(store.rows)) {
+        if (lesson === args.to_lesson_id) continue;
+        moved.push(...rows.filter((row) => args.card_ids.includes(row.id)));
+        store.rows[lesson] = rows.filter((row) => !args.card_ids.includes(row.id));
+      }
+      store.rows[args.to_lesson_id].push(...moved);
+      return { lesson_id: args.to_lesson_id, cards_moved: moved.length, moved: moved.map(({ id, term }) => ({ id, term })), already_there: [], not_found: [] };
+    }
+    if (name === 'list_cards' && showing()) return { cards: store.rows[args.lesson_id] || [], next_offset: null };
+    if (name === 'list_cards' && (deleting() || moving() || editingMany())) {
+      if (!store.lessons.some((lesson) => lesson.id === args.lesson_id)) return { error: 'Lesson not found or not accessible.' };
+      return { cards: store.rows[args.lesson_id] || [], next_offset: null };
+    }
+    if ((name === 'delete_lessons' || name === 'delete_cards') && $('fail').checked) {
+      $('fail').checked = false;
+      return { error: 'Whether these were deleted is unknown.' };
+    }
+    if (name === 'delete_lessons') {
+      const deleted = store.lessons.filter((lesson) => args.lesson_ids.includes(lesson.id)).map(({ id, name }) => ({ id, name }));
+      store.lessons = store.lessons.filter((lesson) => !args.lesson_ids.includes(lesson.id));
+      return { lessons_deleted: deleted.length, deleted, not_found: args.lesson_ids.filter((id) => !deleted.some((lesson) => lesson.id === id)) };
+    }
+    if (name === 'delete_cards') {
+      const deleted = [];
+      for (const [lesson, rows] of Object.entries(store.rows)) {
+        deleted.push(...rows.filter((row) => args.card_ids.includes(row.id)).map(({ id, term }) => ({ id, term })));
+        store.rows[lesson] = rows.filter((row) => !args.card_ids.includes(row.id));
+      }
+      return { cards_deleted: deleted.length, deleted, not_found: args.card_ids.filter((id) => !deleted.some((card) => card.id === id)) };
+    }
+    if (name === 'list_cards') return { cards: editing() ? [store.card] : (store.cards[args.lesson_id] || []).map((term) => ({ term })), next_offset: null };
+    if ($('fail').checked && (name === 'update_card_with_practice' || name === 'update_card')) {
+      $('fail').checked = false;
+      answerTool(name, args);
+      return { error: 'The card update result is unknown.' };
+    }
+    if (name === 'update_card_with_practice' || name === 'update_card') {
+      for (const key of ['term', 'definition', 'explanation']) if (key in args) store.card[key] = args[key];
+      store.card.content_revision = `r${Date.now()}`;
+      return name === 'update_card' ? { card: store.card } : { card_id: store.card.id, questions_created: args.questions.length };
+    }
+    // The worst failure: the write lands, and then the answer is lost on the way.
+    if ($('fail').checked && (name === 'create_lesson_with_practice' || name === 'add_cards_with_practice')) {
+      $('fail').checked = false;
+      answerTool(name, args);
+      return { error: 'The lesson creation result is unknown.' };
+    }
+    if (name === 'create_lesson_with_practice') {
+      const id = `a6f1c2d3-0000-4000-8000-${String(Date.now()).slice(-12)}`;
+      store.lessons.unshift({ id, name: args.name, learning_mode: args.learning_mode, cover_style: args.cover_style || null });
+      store.cards[id] = args.cards.map((c) => c.term);
+      return { lesson_id: id, cards_created: args.cards.length };
+    }
+    if (name === 'add_cards_with_practice') {
+      (store.cards[args.lesson_id] = store.cards[args.lesson_id] || []).push(...args.cards.map((c) => c.term));
+      return { lesson_id: args.lesson_id, cards_created: args.cards.length };
+    }
+    return { error: `No such tool: ${name}` };
+  }
+
+  function setMode(next) {
+    mode = next;
+    const full = mode === 'fullscreen';
+    $('full').classList.toggle('on', full);
+    $('frame-wrap').classList.toggle('fullscreen', full);
+    if (!full) frame.style.height = frame.dataset.inlineHeight || '120px';
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!frame || event.source !== frame.contentWindow) return;
+    const m = event.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    switch (m.method) {
+      case 'ui/initialize':
+      case 'initialize':
+        log(`${m.method}`, m.params.appCapabilities);
+        post({ id: m.id, result: { protocolVersion: '2026-01-26', hostCapabilities: { openLinks: {}, serverTools: {} }, hostInfo: { name: 'memq-local-host', version: '0' }, hostContext: context() } });
+        break;
+      case 'ui/notifications/initialized': {
+        const d = draft($('case').value);
+        post({ method: 'ui/notifications/tool-input', params: { arguments: updatingQuestions() ? { lesson_id: d.lesson.id, cards: d.cards.map((c) => ({ card_id: c.card_id, card_revision: c.card_revision, questions: c.questions })) } : editingMany() ? { lesson_id: d.lesson.id, cards: d.cards.map((c) => ({ card_id: c.id, ...c.changes, questions: c.questions })) } : moving() ? { to_lesson_id: d.target.id, ...(d.from ? { from_lesson_id: d.from.id } : { card_ids: d.cards.map((c) => c.id) }) } : deleting() ? (d.kind === 'cards' ? { card_ids: d.cards.map((c) => c.id) } : { lesson_ids: d.lessons.map((l) => l.id) }) : lessonsCase() ? { lessons: lessonEdits($('case').value) } : editing() ? { card_id: d.card.id, ...d.changes } : { cards: drafted } } });
+        post({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: JSON.stringify(showing() ? (d.lesson ? { shown: true, cards: d.cards.length } : { shown: true, lessons: d.lessons.length }) : updatingQuestions() ? { shown: true, saved: false, cards: d.cards.length } : editingMany() ? { shown: true, saved: false } : moving() ? { shown: true, moved: false } : deleting() ? { shown: true, deleted: false } : lessonsCase() ? { shown: true, saved: false } : editing() ? { shown: true, saved: false, card: d.card.term } : { shown: true, saved: false, drafted: d.cards.length }) }], structuredContent: d } });
+        break;
+      }
+      case 'ui/notifications/size-changed':
+        frame.dataset.inlineHeight = `${m.params.height}px`;
+        if (mode === 'inline') frame.style.height = `${m.params.height}px`;
+        break;
+      case 'tools/call': {
+        log(`tools/call ${m.params.name}`, m.params.name.startsWith('list_') ? undefined : m.params.arguments.cards ? { ...m.params.arguments, cards: m.params.arguments.cards.map((c) => c.term) } : m.params.arguments);
+        const answer = answerTool(m.params.name, m.params.arguments || {});
+        const { __shown, ...said } = answer;
+        setTimeout(() => post({ id: m.id, result: answer.error
+          ? { content: [{ type: 'text', text: answer.error }], isError: true }
+          : { content: [{ type: 'text', text: JSON.stringify(said) }], ...(__shown ? { structuredContent: __shown } : {}) } }), 350);
+        break;
+      }
+      case 'ui/request-display-mode': {
+        const wanted = m.params.mode;
+        const granted = context().availableDisplayModes.includes(wanted) ? wanted : mode;
+        log('ui/request-display-mode', { wanted, granted });
+        setMode(granted);
+        post({ id: m.id, result: { mode: granted } });
+        post({ method: 'ui/notifications/host-context-changed', params: { displayMode: granted } });
+        break;
+      }
+      case 'ui/open-link': log('ui/open-link', m.params); post({ id: m.id, result: {} }); break;
+      case 'ui/message': log('ui/message', m.params.content[0].text); post({ id: m.id, result: {} }); break;
+      case 'ui/update-model-context': log('ui/update-model-context', m.params.content[0].text); post({ id: m.id, result: {} }); break;
+      default: if (m.id !== undefined) post({ id: m.id, error: { code: -32601, message: 'Method not found' } });
+    }
+  });
+
+  async function draw() {
+    reset($('case').value);
+    mode = $('opens-in-panel').checked ? 'fullscreen' : 'inline';
+    $('full').classList.toggle('on', mode === 'fullscreen');
+    document.documentElement.dataset.theme = theme();
+    $('chat').style.width = `${$('width').value}px`;
+    $('asked').textContent = showing() ? ($('case').value.startsWith('show-lesson') ? 'Show me my brewing lesson with its cards' : $('case').value === 'show-some' ? 'List all my coffee lessons' : 'Show me my lessons') : updatingQuestions() ? 'I edited some cards in the app. Fix their questions' : editingMany() ? ($('case').value === 'cards-edit-language' ? 'Make the examples in my Italian lesson full sentences' : 'Tidy up the cards in my brewing lesson') : moving() ? ($('case').value === 'move-merge' ? 'Merge my espresso lesson into the brewing one' : 'Put the espresso and latte cards into my brewing lesson') : deleting() ? ($('case').value === 'delete-cards' ? 'Remove the cards I already know' : 'Clear out my old coffee lessons') : lessonsCase() ? ($('case').value === 'lessons-deadline' ? 'My brewing exam is in 16 days. The origins one has no deadline any more' : 'Tidy up my coffee lessons and give them better covers') : editing() ? 'The French press card should mention four minutes' : $('case').value === 'new-deadline' ? 'Make me a lesson on brewing coffee at home, my barista exam is in three weeks' : $('case').value === 'new' ? 'Make me a lesson on brewing coffee at home' : 'Add a few more methods to my coffee lesson';
+    $('entries').replaceChildren();
+    // The pages as the servers send them: built by scripts/build-mcp-views.mjs,
+    // with the shared parts and the cover symbols set in. Run it after an edit.
+    const built = await (await fetch('/supabase/functions/_shared/memqViews.ts', { cache: 'no-store' })).text();
+    const name = showing() ? ($('case').value.startsWith('show-lesson') ? 'lesson-detail' : 'lesson-list') : updatingQuestions() ? 'question-update' : editingMany() ? 'card-edits' : moving() ? 'card-moves' : deleting() ? 'delete-confirm' : lessonsCase() ? 'lesson-edits' : editing() ? 'card-edit' : 'card-drafts';
+    const found = built.match(new RegExp(`^  "${name}": (".*"),$`, 'm'));
+    const html = found ? JSON.parse(found[1]) : `<p>Build the views first: node scripts/build-mcp-views.mjs</p>`;
+    frame = document.createElement('iframe');
+    // A real host isolates the view in its own origin. Here it shares this page's,
+    // only so that the view can be driven from outside for testing; the view does
+    // not rely on either.
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.title = 'MemQ';
+    frame.srcdoc = html;
+    $('frame-wrap').replaceChildren(frame);
+    $('frame-wrap').classList.toggle('fullscreen', mode === 'fullscreen');
+  }
+
+  $('close-full').addEventListener('click', () => {
+    setMode('inline');
+    post({ method: 'ui/notifications/host-context-changed', params: { displayMode: 'inline' } });
+  });
+  $('theme').addEventListener('change', () => {
+    document.documentElement.dataset.theme = theme();
+    post({ method: 'ui/notifications/host-context-changed', params: { theme: theme(), styles: { variables: theme() === 'dark' ? DARK : LIGHT } } });
+  });
+  for (const id of ['case', 'width', 'offer-full', 'opens-in-panel', 'reload']) $(id).addEventListener(id === 'reload' ? 'click' : 'change', draw);
+  void draw();
+})();
+</script>
+</body>
+</html>

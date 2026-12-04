@@ -12,11 +12,17 @@ interface MenuItemProps {
   title: string;
   subtitle?: string;
   value?: string;
-  type?: 'navigation' | 'toggle';
+  /** `info` is a setting that is shown but cannot be changed here: no switch,
+   *  no arrow, and nothing happens on a tap. */
+  type?: 'navigation' | 'toggle' | 'info';
   toggleValue?: boolean;
   onToggle?: (value: boolean) => void;
   onPress?: () => void;
   showDivider?: boolean;
+  /** For a row that opens its choices in place under it rather than going to a
+   *  page. The arrow points down while it is closed and up while it is open, and
+   *  an open row has no rule under it: the choices are its own, not the next row. */
+  expanded?: boolean;
 }
 
 export default function MenuItem({
@@ -31,15 +37,18 @@ export default function MenuItem({
   onToggle,
   onPress,
   showDivider = true,
+  expanded,
 }: MenuItemProps) {
+  const opens = expanded !== undefined;
   return (
     <>
       <TouchableOpacity
-        accessibilityRole={type === 'toggle' ? undefined : 'button'}
+        accessibilityRole={type === 'navigation' ? 'button' : undefined}
+        accessibilityState={opens ? { expanded } : undefined}
         style={styles.container}
         onPress={onPress}
-        activeOpacity={type === 'toggle' ? 1 : 0.7}
-        disabled={type === 'toggle'}
+        activeOpacity={type === 'navigation' ? 0.7 : 1}
+        disabled={type !== 'navigation'}
       >
         {/* 左侧图标和文字 */}
         <View style={styles.leftSection}>
@@ -57,12 +66,14 @@ export default function MenuItem({
         <View style={styles.rightSection}>
           {type === 'toggle' ? (
             <Toggle label={title} value={!!toggleValue} onValueChange={onToggle ?? (() => {})} />
-          ) : (
-            <Icon name="chevronRight" size={20} color={colors.sub} />
+          ) : type === 'info' ? null : (
+            <View style={opens && (expanded ? styles.up : styles.down)}>
+              <Icon name="chevronRight" size={20} color={colors.sub} />
+            </View>
           )}
         </View>
       </TouchableOpacity>
-      {showDivider && <View style={styles.divider} />}
+      {showDivider && !expanded && <View style={styles.divider} />}
     </>
   );
 }
@@ -113,6 +124,8 @@ const styles = StyleSheet.create({
   rightSection: {
     marginLeft: space[3],
   },
+  down: { transform: [{ rotate: '90deg' }] },
+  up: { transform: [{ rotate: '-90deg' }] },
   divider: {
     height: 1,
     backgroundColor: colors.line,

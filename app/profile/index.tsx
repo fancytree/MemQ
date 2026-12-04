@@ -5,7 +5,6 @@ import { Card } from '@/components/ui/Card';
 import { Icon } from '@/components/ui/Icon';
 import { SecondaryPageNav } from '@/components/SecondaryPageNav';
 import { space, radius, type } from '@/theme';
-import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
 import { IconButton } from '@/components/ui/IconButton';
 import { dialog } from '@/lib/dialog';
@@ -26,6 +25,7 @@ import { supabase } from '@/lib/supabase';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation } from 'expo-router/react-navigation';
 import * as FileSystem from 'expo-file-system';
+import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -75,7 +75,7 @@ const getImagePicker = (): ImagePickerModule | null => {
 
 export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
   const navigation = useNavigation();
-  const { isPro, showPaywall } = useSubscription();
+  const { showPaywall } = useSubscription();
   const { credits } = useCredits();
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -108,6 +108,9 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
     });
   }, [navigation]);
 
+  /** The first load has happened. A ref and not `user`: see the focus effect. */
+  const userLoaded = useRef(false);
+
   // 获取用户信息
   const fetchUser = useCallback(async () => {
     try {
@@ -120,6 +123,7 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
       }
 
       setUser(currentUser);
+      userLoaded.current = true;
 
       // 加载偏好设置（只在初始加载时设置，避免覆盖用户正在进行的操作）
       const metadata = currentUser.user_metadata || {};
@@ -231,13 +235,17 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
   }, [fetchUser, fetchCacheSize]);
 
   // 页面重新获得焦点时刷新数据（例如从编辑页面返回时）
+  // This used to depend on `user`, which fetchUser replaces with a new object
+  // every time it answers. So each answer made a new callback, a new callback
+  // ran the focus effect again, and the effect asked again: the page asked the
+  // server who was signed in about four times a second for as long as it was
+  // open (250 requests a minute, in the logs). Whether a first load has
+  // happened is all it needs to know, and that does not change.
   useFocusEffect(
     useCallback(() => {
-      if (user) {
-        // 只在已经有数据的情况下才刷新（避免初始加载时重复请求）
-        fetchUser();
-      }
-    }, [user, fetchUser])
+      // Not on the first focus: the mount effect above has that one.
+      if (userLoaded.current) fetchUser();
+    }, [fetchUser])
   );
 
 
@@ -743,24 +751,13 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
           </View>
         </View>
 
-        {/* Pro Banner */}
-        {!isPro && (
-          <Card pad="lg" gap={0} style={styles.premiumBanner}>
-            <View style={styles.premiumHeader}>
-              <Icon name="star" size={20} color={t.color.muted} />
-              <Text style={styles.premiumLabel}>Pro</Text>
-            </View>
-            <Text style={styles.premiumTitle}>Unlock Your Full Potential</Text>
-            <Button size="sm" width="hug" label="Start Free Trial" onPress={showPaywall} />
-          </Card>
-        )}
-
         {/* The month's AI credits. A card of its own and not a row under a
             heading: it is not a setting, it is something the account has
-            (components/CreditsCard). Pressed, it opens the page about them. */}
+            (components/CreditsCard). Pressed, it opens the page about them; for a
+            free account the way to Pro is on it too, not on a card of its own. */}
         {credits && (
           <View style={styles.creditsCard}>
-            <CreditsCard credits={credits} onPress={() => router.push('/credits' as any)} />
+            <CreditsCard credits={credits} onPress={() => router.push('/credits' as any)} onUpgrade={showPaywall} />
           </View>
         )}
 
@@ -866,6 +863,7 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
               title="Daily study duration"
               subtitle={`${dailyStudyMinutes} min / day`}
               onPress={() => setShowDailyStudyOptions((prev) => !prev)}
+              expanded={showDailyStudyOptions}
             />
             {showDailyStudyOptions && (
               <>
@@ -885,7 +883,8 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
               title="Daily goal"
               subtitle={`${dailyGoalCards} cards / day`}
               onPress={() => setShowDailyGoalOptions((prev) => !prev)}
-              showDivider={showDailyGoalOptions}
+              expanded={showDailyGoalOptions}
+              showDivider={false}
             />
             {showDailyGoalOptions && (
               <>
@@ -895,7 +894,6 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
                       onPress={() => handleSetDailyGoal(cards)} />
                   ))}
                 </View>
-                <View style={styles.divider} />
               </>
             )}
           </Card>
@@ -1008,8 +1006,11 @@ export default function ProfileScreen({ isTab = false }: { isTab?: boolean }) {
           </Card>
         </View>
 
-        {/* Version */}
-        <Text style={styles.versionText}>Version 1.0.0</Text>
+        {/* The version this build was made as, from app.json: it said 1.0.0
+            whatever had been shipped. */}
+        {!!Constants.expoConfig?.version && (
+          <Text style={styles.versionText}>Version {Constants.expoConfig.version}</Text>
+        )}
       </ScrollView>
 
       {/* When to be reminded. */}
@@ -1111,24 +1112,7 @@ const styles = StyleSheet.create({
     color: colors.sub,
     flex: 1,
   },
-  premiumBanner: { marginHorizontal: layout.screenInline, marginBottom: space[5] },
   creditsCard: { marginHorizontal: layout.screenInline, marginBottom: space[5] },
-  premiumHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: space[3],
-  },
-  premiumLabel: {
-    ...type.caption, fontFamily: fonts.semibold,
-    color: t.color.muted,
-    marginLeft: space[2],
-  },
-  premiumTitle: {
-    ...type.heading, fontFamily: fonts.bold,
-    letterSpacing: -0.2,
-    color: t.color.textHigh,
-    marginBottom: space[3],
-  },
   section: {
     marginBottom: space[5],
     paddingHorizontal: layout.screenInline,

@@ -7,6 +7,7 @@ export type GrantState =
   | { status: 'pending'; owner: string; generation: number }
   | { status: 'active'; owner: string; generation: number }
   | { status: 'refreshing'; owner: string; generation: number; operation: string }
+  | { status: 'issuing'; owner: string; generation: number; operation: string }
   | { status: 'revoked'; owner: string; generation: number }
   | { status: 'reconnect'; owner: string; generation: number };
 
@@ -28,7 +29,7 @@ export function abandonRefresh(state: GrantState, owner: string, operation: stri
 
 /** Explicit recovery discards the session even if the interrupted operation ID is lost. */
 export function requireReconnect(state: GrantState, owner: string): GrantState | null {
-  if (state.owner !== owner || (state.status !== 'refreshing' && state.status !== 'reconnect')) return null;
+  if (state.owner !== owner || (state.status !== 'refreshing' && state.status !== 'issuing' && state.status !== 'reconnect')) return null;
   return { status: 'reconnect', owner, generation: state.generation };
 }
 

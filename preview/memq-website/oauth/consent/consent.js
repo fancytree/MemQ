@@ -1,4 +1,4 @@
-import { CONSENT_ENABLED, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=2';
+import { CONSENT_ENABLED, APPLE_WEB_ENABLED, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=3';
 if (!CONSENT_ENABLED) {
   const status = document.getElementById('status');
   status.textContent = 'Connections are not available yet.';
@@ -31,10 +31,17 @@ async function load() {
   $('scope').textContent = data.scope || 'account access';
   $('consent').hidden = false;
 }
+function showPassword(shown) {
+  $('password').type = shown ? 'text' : 'password';
+  $('reveal').setAttribute('aria-pressed', String(shown));
+  $('reveal').setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+}
+$('reveal').addEventListener('click', () => showPassword($('password').type === 'password'));
 $('login').addEventListener('submit', async (event) => {
   event.preventDefault(); setBusy(true); $('status').hidden = true;
   const { error } = await supabase.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
   $('password').value = '';
+  showPassword(false);
   if (error) showError('Could not sign in. Check your email and password and try again.');
   else await load();
   setBusy(false);
@@ -53,7 +60,8 @@ async function signInWithProvider(provider) {
   if (error) { showError('Could not start sign in. Please try another method.'); setBusy(false); }
 }
 $('google').addEventListener('click', () => signInWithProvider('google'));
-$('apple').addEventListener('click', () => signInWithProvider('apple'));
+if (APPLE_WEB_ENABLED) $('apple').addEventListener('click', () => signInWithProvider('apple'));
+else $('apple').hidden = true;
 $('approve').addEventListener('click', () => decide(true));
 $('deny').addEventListener('click', () => decide(false));
 $('switch').addEventListener('click', async () => { setBusy(true); await supabase.auth.signOut({ scope: 'local' }); $('consent').hidden = true; $('email').value = ''; await load(); setBusy(false); });

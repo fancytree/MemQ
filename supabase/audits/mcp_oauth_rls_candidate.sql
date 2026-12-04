@@ -8,7 +8,7 @@ DECLARE table_name text; relation_id regclass;
 BEGIN
   FOREACH table_name IN ARRAY ARRAY[
     'profiles', 'user_daily_progress', 'user_term_progress',
-    'ai_usage', 'chat_threads', 'chat_messages'
+    'ai_usage', 'chat_threads', 'chat_messages', 'review_events'
   ] LOOP
     relation_id := to_regclass(format('public.%I', table_name));
     IF relation_id IS NULL THEN CONTINUE; END IF;

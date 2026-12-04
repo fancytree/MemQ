@@ -19,11 +19,11 @@ Sender Email: noreply@riverstudio.cc
 Sender Name: MemQ
 Host: smtp.zoho.eu
 Port: 587
-Username: support@riverstudio.cc
+Username: admin@riverstudio.cc
 Password: [Zoho 应用专用密码]
 ```
 
-> `noreply@riverstudio.cc` 是 `support@riverstudio.cc` 的 alias，认证时使用主账号。
+> Zoho 邮箱主账号是 `admin@riverstudio.cc`（用 GitHub 登录）；`noreply@` 和 `support@` 都是它的 alias，SMTP 认证一律用主账号。
 
 ## Zoho Mail 配置
 
@@ -35,7 +35,7 @@ Password: [Zoho 应用专用密码]
 
 ### Email Alias
 
-`noreply@riverstudio.cc` 已配置为 `support@riverstudio.cc` 的 alias（Settings → Email Routing）。
+`noreply@riverstudio.cc` 和 `support@riverstudio.cc` 都是 `admin@riverstudio.cc` 的 alias。
 
 ## Namecheap DNS 记录
 
@@ -103,3 +103,10 @@ Supabase 提供以下模板变量：
 - [ ] 确认发件人显示为 `MemQ <noreply@riverstudio.cc>`
 - [ ] 确认邮件进入收件箱而非垃圾箱
 - [ ] Namecheap DNS 中 SPF/DKIM 记录正确
+
+## 邮件模板与订阅欢迎邮件
+
+- 认证邮件模板（注册确认、重置密码、更改邮箱）在 `supabase/templates/`，已装进 Supabase Dashboard → Authentication → Email Templates；主题写在各文件顶部注释里。
+- "You're Pro now" 欢迎邮件由 edge function `revenuecat-webhook` 发送：RevenueCat 首次购买事件 → 查用户邮箱 → 经 `smtp.zoho.eu:465` 发出（Edge Functions 不能连 25/587）。
+- 它需要的 secrets：`REVENUECAT_WEBHOOK_SECRET`（RevenueCat webhook 的 Authorization 填 `Bearer <secret>`）、`SMTP_PASSWORD`（Zoho 应用专用密码 "MemQ webhook"）。
+- 每人只发一次，记录在表 `public.pro_welcome_emails`；删掉某人的行即可让其再收一次。

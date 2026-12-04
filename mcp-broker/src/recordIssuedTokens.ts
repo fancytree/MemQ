@@ -1,7 +1,7 @@
 type Registry = { registerIssuedTokens(owner: string, tokens: { digest: string; expires: number; retained: number; kind: 'access' | 'refresh' }[]): Promise<boolean> };
 const unavailable = () => Response.json({ error: 'temporarily_unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
 
-/** Local-only: record provider-issued token hashes before returning them. */
+/** Record provider-issued token hashes before returning them (coordinated path). */
 export async function recordIssuedTokens(request: Request, response: Response, resolve: (grant: string) => Registry, requestStartedAt = Date.now()): Promise<Response> {
   if (new URL(request.url).pathname !== '/oauth/token' || request.method !== 'POST' || !response.ok) return response;
   try {

@@ -34,6 +34,9 @@ type Dialog = { title: string; message?: string; buttons: DialogButton[]; choice
 
 const OK: DialogButton[] = [{ text: 'OK' }];
 
+/** How long a sheet takes to slide away before its unanswered dialog moves on. */
+const SHEET_GONE_MS = 700;
+
 /** One queue for the whole app, kept on the global rather than in this module's
  *  scope: under Fast Refresh a module can be re-evaluated while a mounted host still
  *  holds the old copy, and a caller would then be posting into a queue nobody reads.
@@ -43,13 +46,33 @@ const OK: DialogButton[] = [{ text: 'OK' }];
  *  a sheet, with only a host at the root, sets its state and then shows nothing. So
  *  every sheet mounts a host of its own, and the newest one — the one deepest inside
  *  whatever is on screen — takes the next dialog. */
-type Store = { queue: Dialog[]; hosts: (() => void)[] };
+type Store = { queue: Dialog[]; hosts: (() => void)[]; holds: number };
 const store: Store = ((globalThis as unknown as { __memqDialog?: Store }).__memqDialog
-  ??= { queue: [], hosts: [] });
+  ??= { queue: [], hosts: [], holds: 0 });
 // A store left on the global by an earlier version of this module survives a reload
 // with whatever shape it had then, so fill in anything it is missing.
 store.queue ??= [];
 store.hosts ??= [];
+store.holds ??= 0;
+
+/** Keep dialogs back until the returned release is called.
+ *
+ *  For a full-screen Modal that a dialog cannot come up inside — the loading screen
+ *  (components/LoadingScreen). Sign-up raised "Account created" or its error while
+ *  that wait was still on screen; iOS would not present the dialog over it, and the
+ *  host, believing it was showing, then held back every dialog after it. Now the
+ *  dialog waits in the queue and comes up once the wait has gone. Release is safe to
+ *  call more than once. */
+export function holdDialogs(): () => void {
+  store.holds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    store.holds = Math.max(0, store.holds - 1);
+    if (store.holds === 0) store.hosts[store.hosts.length - 1]?.();
+  };
+}
 
 /** Raise a dialog. The first three arguments are the system one's, so a call site
  *  changes by its name alone.
@@ -88,7 +111,7 @@ export function DialogHost() {
 
   useEffect(() => {
     const pull = () => {
-      if (showing.current) return;
+      if (showing.current || store.holds > 0) return;
       const next = store.queue.shift();
       if (!next) return;
       showing.current = next;
@@ -101,8 +124,14 @@ export function DialogHost() {
       // A sheet can be dismissed while its dialog is up — by the back gesture, or by
       // the sheet's own code. The dialog has not been answered, so it goes back to
       // the front of the queue for whoever is still standing.
-      if (showing.current) store.queue.unshift(showing.current);
-      store.hosts[store.hosts.length - 1]?.();
+      // It is handed on once the sheet has finished going: iOS will not present the
+      // next host's Modal while this sheet is still being dismissed.
+      if (showing.current) {
+        store.queue.unshift(showing.current);
+        setTimeout(() => store.hosts[store.hosts.length - 1]?.(), SHEET_GONE_MS);
+      } else {
+        store.hosts[store.hosts.length - 1]?.();
+      }
     };
   }, []);
 

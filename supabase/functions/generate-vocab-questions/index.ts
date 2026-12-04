@@ -96,10 +96,10 @@ Deno.serve(async (req) => {
     const spent = tab = meter(door.admission.gate);
 
     const systemPrompt = `You are a language teacher creating practice for words, phrases, and grammar patterns in any language.
-Use the language of the supplied definition for question wording and explanations. Preserve target-language words and examples. Every answer option, including distractors and the correct answer, must use the same language as the expected answer. Never substitute the system language or invent translations.
+Use the language of the supplied definition for question wording. Preserve target-language words and examples. Every answer option, including distractors and the correct answer, must use the same language as the expected answer. Never substitute the system language or invent translations.
 Use the supplied definition, example, forms, collocations, synonyms, and antonyms. Test usage in context, spelling, forms, and suitable relationships. Never ask a synonym/antonym question when the source data has no reliable relationship.
 For grammar patterns, test applying the construction in a natural sentence. Avoid questions that only repeat the definition.
-Return only JSON: {"questions":[{"term_id":"uuid","question_text":"...","question_type":"mcq","options":["A","B","C","D","E"],"correct_answer":"A","explanation":"..."}]}.
+Return only JSON: {"questions":[{"term_id":"uuid","question_text":"...","question_type":"mcq","options":["A","B","C","D","E"],"correct_answer":"A"}]}.
 Use mcq with 5–6 distinct options, including exactly one correct answer; the app displays four choices. Keep every option, the correct one included, to 60 characters or fewer (30 for Chinese, Japanese or Korean): the app does not show longer options. Keep a fill_blank answer to a word or short phrase of 40 characters or fewer. Use true_false with ["True","False"] only for English questions; otherwise use mcq or fill_blank, or fill_blank with null options and a short exact answer. Generate 1-3 questions per term. Every term_id must be one of the supplied IDs.`;
 
     const userPrompt = `Create language practice from these cards:\n\n${body.terms.map((term) =>
@@ -157,7 +157,8 @@ Use mcq with 5–6 distinct options, including exactly one correct answer; the a
         question_type: q.question_type,
         options: q.options,
         correct_answer: q.correct_answer,
-        explanation: q.explanation || null,
+        // Practice shows the card's own explanation (_shared/cardExplanation.ts).
+        explanation: null,
       };
     });
 

@@ -5,7 +5,8 @@ import { initializeCoordinatedGrant } from '../../src/coordinatedGrant.js';
 import { coordinatedExchange } from '../../src/coordinatedExchange.js';
 import { openSession } from '../../src/sessionEnvelope.js';
 import { AssertionReplay } from '../../src/assertionReplay.js';
-export { GrantCoordinator, AssertionReplay };
+import { ConnectionIndex } from '../../src/connectionIndex.js';
+export { GrantCoordinator, AssertionReplay, ConnectionIndex };
 
 // Local-only fixture. Never expose this unauthenticated route as a service.
 export default {

@@ -21,12 +21,23 @@ import { colors, fonts, space, type } from '@/theme';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
-export function CreditsLine({ credits, always = false, onUpgrade, style }: {
+/** What the line says. Beside something that spends credits it says what that
+ *  takes as well as what is left: "left" alone leaves the person to find out
+ *  the price by pressing the button and watching the number drop. */
+export function creditsLine(credits: Credits, uses?: { action: string; cost: number }): string {
+  const left = creditsLabel(credits);
+  if (!uses || credits.out) return left;
+  return `${credits.left} AI ${credits.left === 1 ? 'credit' : 'credits'} left · ${uses.action} uses ${uses.cost}`;
+}
+
+export function CreditsLine({ credits, always = false, onUpgrade, uses, style }: {
   /** Null while it is not known: nothing is drawn. */
   credits: Credits | null;
   /** Show it even when plenty is left. For the place credits are mostly spent. */
   always?: boolean;
   onUpgrade: () => void;
+  /** The action this line sits under, and what it costs: "Generate", 3. */
+  uses?: { action: string; cost: number };
   style?: StyleProp<ViewStyle>;
 }) {
   if (!credits) return null;
@@ -34,16 +45,17 @@ export function CreditsLine({ credits, always = false, onUpgrade, style }: {
   // in the chat until it matters.
   if (!credits.low && (credits.isPro || !always)) return null;
   const offer = !credits.isPro && credits.low;
+  const words = creditsLine(credits, uses);
   return (
     <View style={[styles.line, style]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${creditsLabel(credits)}. Open AI credits.`}
+        accessibilityLabel={`${words}. Open AI credits.`}
         hitSlop={space[2]}
         onPress={() => router.push('/credits' as never)}
         style={styles.words}
       >
-        <Text style={[styles.text, credits.out && styles.out]}>{creditsLabel(credits)}</Text>
+        <Text style={[styles.text, credits.out && styles.out]}>{words}</Text>
       </Pressable>
       {offer && (
         <Pressable accessibilityRole="button" onPress={onUpgrade} hitSlop={space[2]} style={styles.offer}>

@@ -25,6 +25,7 @@ import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardLift } from '@/lib/useKeyboardLift';
 import { Button } from '@/components/ui/Button';
 import { LedgePressable } from '@/components/ui/LedgePressable';
 import {
@@ -627,12 +628,14 @@ export default function LoginScreen() {
   // to the width of the content column it would have had on its own.
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const lift = useKeyboardLift();
   const cardBleed = -((screenWidth - layout.screenInline * 2) - PERCH_MASCOT) / 2;
   const perchShift = screenWidth * (PERCH_AT - 0.5);
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      // iOS lifts the form itself, and only the form (lib/useKeyboardLift.ts).
+      behavior={Platform.OS === 'ios' ? undefined : 'height'}
       style={styles.container}>
       <LoadingScreen visible={busy} />
       <LinearGradient pointerEvents="none"
@@ -642,6 +645,7 @@ export default function LoginScreen() {
       <Flow name="waveFront" style={styles.waveFront} seconds={9} shiftX={15} shiftY={-20} />
       <ScrollView showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 16 }]}
+        onScrollEndDrag={lift.remeasure} onMomentumScrollEnd={lift.remeasure}
         keyboardShouldPersistTaps="handled">
         <View style={styles.content}>
           <View style={styles.hero}>
@@ -655,6 +659,9 @@ export default function LoginScreen() {
           {/* Calm: one face, no blink, no wink. What moves is the tail and the
               eyes — a face that keeps changing above a form is something to watch
               instead of something to fill in. */}
+          {/* Everything from here down rises to clear the keyboard, far enough to
+              show the button and no further. The wordmark above stays where it is. */}
+          <Animated.View style={[styles.form, lift.style]} onLayout={lift.remeasure}>
           <MascotRig width={PERCH_MASCOT}
             mood={busy ? 'thinking' : 'onboarding'}
             calm
@@ -708,7 +715,9 @@ export default function LoginScreen() {
               </Card>
             )} />
 
-          <Button size="xl" label="Sign In" onPress={signIn} disabled={busy} />
+          <View ref={lift.target} collapsable={false}>
+            <Button size="xl" label="Sign In" onPress={signIn} disabled={busy} />
+          </View>
 
           <View style={styles.divider}>
             <View style={styles.dividerLine} />
@@ -720,9 +729,10 @@ export default function LoginScreen() {
             <LedgePressable accessibilityRole="button" accessibilityLabel="Sign in with Google"
               style={styles.social} onPress={handleGoogleSignIn} disabled={busy}>
               <View style={styles.socialFace}>
-                {oauthLoading === 'google'
-                  ? <MascotRig width={SOCIAL_MASCOT} mood="thinking" />
-                  : <FontAwesome5 name="google" size={20} color={colors.google} />}
+                {/* The logo stays while signing in: the provider's own sheet is what
+                    answers the tap, and a mascot inside a 56-point button read as
+                    the button turning into something else. */}
+                <FontAwesome5 name="google" size={20} color={colors.google} />
               </View>
             </LedgePressable>
 
@@ -730,9 +740,7 @@ export default function LoginScreen() {
               <LedgePressable accessibilityRole="button" accessibilityLabel="Sign in with Apple"
                 style={styles.social} onPress={handleAppleSignIn} disabled={busy}>
                 <View style={styles.socialFace}>
-                  {oauthLoading === 'apple'
-                    ? <MascotRig width={SOCIAL_MASCOT} mood="thinking" />
-                    : <FontAwesome5 name="apple" size={22} color={colors.text} />}
+                  <FontAwesome5 name="apple" size={22} color={colors.text} />
                 </View>
               </LedgePressable>
             )}
@@ -746,6 +754,7 @@ export default function LoginScreen() {
               <Text style={styles.signUpLink}>Sign Up</Text>
             </TouchableOpacity>
           </View>
+          </Animated.View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -780,7 +789,6 @@ const PERCH_AT = 0.69;
 const INK_OFFSET = RIG_INK_OFFSET;
 
 const CARD_LIFT = -(1 - (HAND_LINE + 7 / 256)) * PERCH_MASCOT;
-const SOCIAL_MASCOT = 54;
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
@@ -791,6 +799,10 @@ const styles = StyleSheet.create({
   waveFront: { position: 'absolute', top: 133, left: -19 },
   scrollContent: { flexGrow: 1 },
   content: { flex: 1, paddingHorizontal: layout.screenInline, gap: space[4] },
+  // The part that moves for the keyboard. It takes over what `content` did for
+  // its children: the same gap, and the room that lets the last row sit at the
+  // bottom of the screen.
+  form: { flex: 1, gap: space[4] },
 
   // Left-aligned, so the page has mass on both sides: the wordmark answers the
   // character rather than sitting above it. Nothing decorative was added to
