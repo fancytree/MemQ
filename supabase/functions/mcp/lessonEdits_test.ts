@@ -3,7 +3,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@^2';
 import { createMemqServer, viewUri, type MemqViews } from './tools.ts';
 import { allowance, allowanceTable, type Allowance } from './fakeAllowance.ts';
 
-// Changing lessons' names, descriptions and covers: draft_lesson_edits shows the
+// Changing lessons' names, descriptions, deadlines and covers: draft_lesson_edits shows the
 // change, update_lessons saves what the person ticked.
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
@@ -15,14 +15,14 @@ const oldPicture = '11111111-2222-4333-8444-555555555555.png';
 const COVER_SVG = '<svg viewBox="0 0 10 10"><script>x()</script><circle cx="5" cy="5" r="4" fill="#c9b"/></svg>';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
 
-type Lesson = { id: string; user_id: string; name: string; description: string | null; learning_mode: string; cover_style: string | null };
+type Lesson = { id: string; user_id: string; name: string; description: string | null; learning_mode: string; deadline?: string | null; cover_style: string | null };
 type File = { path: string; type: string; bytes: Uint8Array; made: number };
 
 /** user-a has two lessons, one with a picture cover; someone else has a third. */
 function backend(saves: Allowance = allowance()) {
   const lessons: Lesson[] = [
     { id: coffee, user_id: 'user-a', name: 'Coffee brewing methods', description: null, learning_mode: 'knowledge', cover_style: `v2:image:user-a/${coffee}/${oldPicture}` },
-    { id: origins, user_id: 'user-a', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf' },
+    { id: origins, user_id: 'user-a', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', deadline: '2026-12-20T00:00:00+01:00', cover_style: 'v1:peach:leaf' },
     { id: theirs, user_id: 'user-b', name: 'Not yours', description: null, learning_mode: 'knowledge', cover_style: null },
   ];
   const files: File[] = [{ path: `user-a/${coffee}/${oldPicture}`, type: 'image/png', bytes: PNG, made: Date.now() - 1000 }];
@@ -191,4 +191,28 @@ Deno.test('with the lesson view, saving leaves the model, and pages may show pic
   const meta = page[0]._meta;
   assert(JSON.stringify(meta.ui.csp) === '{"connectDomains":[],"resourceDomains":["https://project.supabase.example"]}', JSON.stringify(meta.ui));
   assert(JSON.stringify(meta['openai/widgetCSP']) === '{"connect_domains":[],"resource_domains":["https://project.supabase.example"]}', JSON.stringify(meta));
+});
+
+Deno.test('a deadline is drafted for the person to see, saved or cleared, and no longer set without a view', async () => {
+  const fake = backend();
+  const draft = await call(fake.client, 'draft_lesson_edits', { lessons: [
+    { lesson_id: coffee, deadline: '2027-01-15T00:00:00+01:00' },
+    // The same moment written another way is no change.
+    { lesson_id: origins, deadline: '2026-12-19T23:00:00Z' },
+  ] });
+  assert(!draft.isError, draft.content[0].text);
+  const view = draft.structuredContent as { lessons: Array<{ id: string; deadline: string | null; changes: Record<string, unknown> }> };
+  assert(view.lessons.length === 1 && view.lessons[0].id === coffee && view.lessons[0].changes.deadline === '2027-01-15T00:00:00+01:00' && view.lessons[0].deadline == null, JSON.stringify(view));
+  assert(fake.updates.length === 0, 'a draft changed a lesson');
+  const cleared = await call(fake.client, 'draft_lesson_edits', { lessons: [{ lesson_id: origins, deadline: null }] });
+  const shown = (cleared.structuredContent as { lessons: Array<{ deadline: string | null; changes: Record<string, unknown> }> }).lessons[0];
+  assert(shown.changes.deadline === null && shown.deadline === '2026-12-20T00:00:00+01:00', JSON.stringify(shown));
+
+  const saved = said(await call(fake.client, 'update_lessons', { lessons: [{ lesson_id: coffee, deadline: '2027-01-15T00:00:00+01:00' }, { lesson_id: origins, deadline: null }] }));
+  assert(saved.lessons_saved === 2 && fake.lessons[0].deadline === '2027-01-15T00:00:00+01:00' && fake.lessons[1].deadline === null, JSON.stringify(fake.lessons.slice(0, 2)));
+  const bad = await call(fake.client, 'update_lessons', { lessons: [{ lesson_id: coffee, deadline: 'next Friday' }] });
+  assert(bad.isError, 'a deadline that is not a date was accepted');
+  // update_lesson has no view; a deadline goes through draft_lesson_edits instead.
+  const direct = await call(fake.client, 'update_lesson', { lesson_id: coffee, deadline: null });
+  assert(direct.isError && fake.lessons[0].deadline === '2027-01-15T00:00:00+01:00', direct.content[0].text);
 });

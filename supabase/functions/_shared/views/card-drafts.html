@@ -160,6 +160,14 @@ b { font-weight: var(--font-weight-semibold); }
 .skeleton { height: 12px; border-radius: 6px; background: var(--color-background-secondary); margin: 14px 0; }
 .skeleton.short { width: 60%; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* A new lesson's deadline, as the app's New Lesson screen sets one. */
+.well {
+  min-height: 44px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--color-border-primary); background: var(--color-background-secondary);
+  color: var(--color-text-primary); font: inherit; font-size: 16px;
+}
+#deadline-slot { margin-bottom: 12px; }
+/* @include deadline.css */
 </style>
 </head>
 <body>
@@ -208,6 +216,7 @@ b { font-weight: var(--font-weight-semibold); }
   const cover = (color) => h('div', { class: 'cover', style: `background:${color}`, svg: STACK });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const same = (text) => String(text || '').trim().toLocaleLowerCase();
+  // @include deadline.js
 
   // ---- Talking to the host (MCP Apps, JSON-RPC over postMessage) ----------------
   let nextId = 1;
@@ -243,6 +252,7 @@ b { font-weight: var(--font-weight-semibold); }
     saving: false,
     error: '',
     saved: null,           // { count, lessonId, name }
+    deadline: null,        // a new lesson's, as drafted or as the person set it
     placed: false,         // whether the first draw has asked to be in the chat
     wantedFull: false,     // whether the person asked for the full list
     personChose: false,    // whether the person has touched the lesson box
@@ -287,6 +297,7 @@ b { font-weight: var(--font-weight-semibold); }
     if (!data || !data.target || !Array.isArray(data.cards) || !data.cards.length) { state.phase = 'failed'; render(); return; }
     state.draft = data;
     state.target = { ...data.target };
+    state.deadline = data.target.kind === 'new' && data.target.deadline ? data.target.deadline : null;
     state.repeats = new Set(data.cards.filter((card) => card.already_in_lesson).map((card) => card.id));
     state.ticked = new Set(data.cards.filter((card) => !card.already_in_lesson).map((card) => card.id));
     state.phase = 'ready';
@@ -409,6 +420,7 @@ b { font-weight: var(--font-weight-semibold); }
         const args = { name: state.target.name.trim(), learning_mode: state.target.learning_mode, cards: cards.map(forSaving) };
         if (state.target.description) args.description = state.target.description;
         if (state.target.cover_style) args.cover_style = state.target.cover_style;
+        if (state.deadline) args.deadline = state.deadline;
         const answer = await callTool('create_lesson_with_practice', args);
         saved = { count: answer.cards_created ?? cards.length, lessonId: answer.lesson_id, name: args.name, cover: coverColor(answer.lesson_id, args.cover_style) };
       }
@@ -519,6 +531,9 @@ b { font-weight: var(--font-weight-semibold); }
         h('div', { id: 'cover', class: 'cover', svg: STACK }),
         h('div', { class: 'field' }, box, h('div', { id: 'menu', class: 'menu', role: 'listbox', hidden: true }))),
       h('p', { id: 'hint', class: 'note hint' }),
+      // Only a new lesson takes one here: a lesson they have keeps its own.
+      h('div', { id: 'deadline-slot', hidden: state.target.kind !== 'new' },
+        deadlineField({ get: () => state.deadline, set: (value) => { state.deadline = value; }, cards: () => state.ticked.size, disabled: () => state.saving, onToggle: reportSize })),
       full && h('div', { class: 'bar' }, h('button', { id: 'all', class: 'link', type: 'button', onclick: toggleAll })),
       h('div', { id: 'list', class: full ? 'list grid' : 'grid' }),
       h('div', { class: 'footer' }, h('p', { id: 'error', class: 'error', role: 'alert', hidden: true }), h('div', { id: 'footer-action', class: 'actions' })));
@@ -598,6 +613,7 @@ b { font-weight: var(--font-weight-semibold); }
     }, h('span', { class: 'swatch', style: `background:${coverColor(lesson.id, lesson.cover_style)}`, 'aria-hidden': 'true' }), lesson.name)) : []));
 
     document.getElementById('cover').style.background = targetCover();
+    document.getElementById('deadline-slot').hidden = state.target.kind !== 'new';
     const hint = document.getElementById('hint');
     // Always one line, and left in place while the menu covers it: emptying it
     // would move every card below up and down as the menu opens and closes.

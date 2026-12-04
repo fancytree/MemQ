@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Changes to lessons</title>
 <!--
-  New names, descriptions or covers for some of the person's lessons, proposed by
+  New names, descriptions, deadlines or covers for some of the person's lessons, proposed by
   the AI (draft_lesson_edits) and saved by the person (update_lessons). Each lesson
   is a tile to tick, as the cards are in card-drafts: the same question, put the
   same way. A tile shows the lesson as it will look, and only what changes on it.
@@ -17,6 +17,8 @@
 <style>
 /* @include view.css */
 /* @include picker.css */
+.due { color: var(--color-text-secondary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); }
+.pick.off .due { color: var(--color-text-tertiary); }
 .was { color: var(--color-text-tertiary); font-size: var(--font-text-sm-size); line-height: var(--font-text-sm-line-height); text-decoration: line-through; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -29,6 +31,7 @@
   // @include cover-glyphs.js
 
   // @include lesson-cover.js
+  // @include deadline.js
 
   // ---- State ---------------------------------------------------------------------
   const IN_CHAT = 6;
@@ -72,6 +75,7 @@
     const c = lesson.changes;
     if (has(c, 'name') && now.name !== c.name) return false;
     if (has(c, 'description') && (now.description || null) !== (c.description || null)) return false;
+    if (has(c, 'deadline') && (now.deadline ? new Date(now.deadline).getTime() : null) !== (c.deadline ? new Date(c.deadline).getTime() : null)) return false;
     if (has(c, 'cover_style') && now.cover_style !== c.cover_style) return false;
     if (has(c, 'cover_picture') && !(typeof now.cover_style === 'string' && now.cover_style.endsWith(`/${c.cover_picture}`))) return false;
     return true;
@@ -191,7 +195,9 @@
         has(c, 'name') && h('span', { class: 'was' }, lesson.name),
         has(c, 'description') && (c.description
           ? h('span', { class: 'about' }, c.description)
-          : lesson.description && h('span', { class: 'was' }, lesson.description))));
+          : lesson.description && h('span', { class: 'was' }, lesson.description)),
+        has(c, 'deadline') && h('span', { class: 'due' }, dueLine(c.deadline)),
+        has(c, 'deadline') && lesson.deadline && h('span', { class: 'was' }, dueLine(lesson.deadline))));
     return label;
   }
 

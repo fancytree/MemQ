@@ -1,6 +1,6 @@
   // ---- The person's lessons, to look through and tidy (lesson-list, lesson-detail) --
   // Both pages run this: show_lessons starts it on the list, show_lesson on one
-  // lesson. Opening a lesson, renaming it, deleting, moving cards and merging
+  // lesson. Opening a lesson, editing it (name, description, deadline), deleting, moving cards and merging
   // lessons happen here, by the tools, with a confirmation first. What needs the
   // AI to write something (new lessons or cards, edited cards, drawn covers) is
   // asked of it in the chat: hosts warn the person before such a message, so only
@@ -115,22 +115,29 @@
     };
     const askFor = (text, ids) => ask(state, text, redraw, ids);
 
-    // ---- Renaming ------------------------------------------------------------------
+    // ---- Editing: name, description and deadline, as the app's lesson settings ------
     function startEdit(lesson) {
-      state.edit = { lesson, name: lesson.name, description: lesson.description || '' };
+      state.edit = { lesson, name: lesson.name, description: lesson.description || '', deadline: lesson.deadline || null };
       state.back = state.screen === 'edit' ? state.back : state.screen;
       go('edit');
     }
     const saveEdit = () => doing('save', async () => {
-      const { lesson, name, description } = state.edit;
+      const { lesson, name, description, deadline } = state.edit;
       const changes = { lesson_id: lesson.id };
       if (name.trim() !== lesson.name) changes.name = name.trim();
       if (description.trim() !== (lesson.description || '')) changes.description = description.trim() || null;
+      const moment = (value) => (value ? new Date(value).getTime() : null);
+      if (moment(deadline) !== moment(lesson.deadline)) changes.deadline = deadline;
       if (Object.keys(changes).length > 1) {
         const said = await callTool('update_lessons', { lessons: [changes] });
         const result = said.results && said.results[0];
         if (!result || !result.saved) throw new Error('not saved');
-        tellDone(`The person ${changes.name ? `renamed the MemQ lesson "${lesson.name}" to "${changes.name}"` : `changed the description of the MemQ lesson "${lesson.name}"`}.`);
+        const did = [
+          changes.name && `renamed it "${changes.name}"`,
+          'description' in changes && 'changed its description',
+          'deadline' in changes && (changes.deadline ? `set its deadline to ${deadlineDay(changes.deadline)}` : 'cleared its deadline'),
+        ].filter(Boolean);
+        tellDone(`The person edited the MemQ lesson "${lesson.name}": ${did.join(', ')}.`);
         state.notice = 'Saved.';
       }
       await afterChange(lesson.id);
@@ -275,7 +282,7 @@
           ...messages(),
           more && seeAll(lessons.length),
           chosen.length > 0 && chosenBar(chosen.length === 1 ? chosen[0].name : plural(chosen.length, 'lesson', 'lessons'), clear,
-            chosen.length === 1 && iconButton('Rename', PENCIL, () => startEdit(chosen[0]), { disabled: busy }),
+            chosen.length === 1 && iconButton('Edit lesson', PENCIL, () => startEdit(chosen[0]), { disabled: busy }),
             chosen.length > 1 && textButton('New covers', () => askFor(requests.newCovers(chosen), lessonIds(chosen)), { disabled: busy }),
             chosen.length > 1 && textButton('Merge', () => startMerge(chosen), { disabled: busy }),
             iconButton(chosen.length === 1 ? 'Delete lesson' : 'Delete lessons', TRASH, () => startDelete('lessons', chosen), { danger: true, disabled: busy }))),
@@ -295,7 +302,7 @@
         h('div', { class: 'lesson-head' }, lessonCover(lesson, 56),
           h('span', { class: 'text' }, h('span', { class: 'name' }, lesson.name), lesson.description && h('span', { class: 'about' }, lesson.description)),
           h('span', { class: 'tools' },
-            iconButton('Rename', PENCIL, () => startEdit(lesson), { disabled: busy }),
+            iconButton('Edit lesson', PENCIL, () => startEdit(lesson), { disabled: busy }),
             iconButton('Delete lesson', TRASH, () => startDelete('lessons', [{ ...lesson }]), { danger: true, disabled: busy }))),
         lessonBottom(lesson),
         h('div', { class: cards.length ? 'toolbar under' : 'toolbar under alone' },
@@ -315,7 +322,7 @@
 
     const cancelButton = () => h('button', { class: 'btn btn-secondary', type: 'button', disabled: Boolean(state.busy), onclick: () => go(state.back) }, 'Cancel');
 
-    // Renaming.
+    // Editing.
     function drawEdit() {
       const edit = state.edit;
       const field = (key, label, max, multiline) => {
@@ -339,6 +346,7 @@
           h('span', { class: 'text' }, h('button', { class: 'link', type: 'button', disabled: Boolean(state.busy) || state.sending, onclick: () => askFor(requests.newCover(edit.lesson), lessonIds([edit.lesson])) }, 'New cover'))),
         ...field('name', 'Name', NAME_MAX, false),
         ...field('description', 'Description', DESCRIPTION_MAX, true),
+        deadlineField({ get: () => edit.deadline, set: (value) => { edit.deadline = value; }, cards: () => edit.lesson.cards || 0, disabled: () => Boolean(state.busy), onToggle: reportSize }),
         h('div', { class: 'footer' }, ...messages(), h('div', { class: 'actions' }, cancelButton(), save)),
       ];
     }

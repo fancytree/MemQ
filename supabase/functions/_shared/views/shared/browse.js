@@ -47,20 +47,6 @@
   const lessonIds = (lessons) => `lesson_id ${lessons.map((lesson) => `${lesson.id} ("${lesson.name}")`).join(', ')}`;
   const cardIds = (lesson, cards) => `${lessonIds([lesson])}; card_id ${cards.map((card) => `${card.id} ("${card.term}")`).join(', ')}`;
 
-  /** lib/studyPlan.ts deadlineLeft, as the library card says it. */
-  function deadlineLeft(deadline) {
-    if (!deadline) return null;
-    const at = new Date(deadline);
-    if (Number.isNaN(at.getTime())) return null;
-    at.setHours(0, 0, 0, 0);
-    const from = new Date(); from.setHours(0, 0, 0, 0);
-    const days = Math.round((at.getTime() - from.getTime()) / 86400000);
-    if (days < 0) return { text: `Ended ${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`, past: true };
-    if (days === 0) return { text: 'Due today', past: false };
-    if (days === 1) return { text: 'Due tomorrow', past: false };
-    return { text: `${days} days left`, past: false };
-  }
-
   /** Under a lesson: how many cards, and any deadline. */
   function lessonBottom(lesson) {
     const left = deadlineLeft(lesson.deadline);

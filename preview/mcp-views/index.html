@@ -48,6 +48,7 @@
   <label>Case
     <select id="case">
       <option value="new">New lesson</option>
+      <option value="new-deadline">New lesson, with a deadline</option>
       <option value="existing">A lesson they have, one repeat</option>
       <option value="saved">Drawn again after saving</option>
       <option value="edit">Edit a card</option>
@@ -55,6 +56,7 @@
       <option value="lessons">Change lessons</option>
       <option value="lessons-many">Change many lessons</option>
       <option value="lessons-saved">Lessons, drawn again after saving</option>
+      <option value="lessons-deadline">Set and clear deadlines</option>
       <option value="delete-lessons">Delete lessons</option>
       <option value="delete-lessons-many">Delete many lessons</option>
       <option value="delete-cards">Delete cards from two lessons</option>
@@ -113,12 +115,14 @@
     card('AeroPress', 'A short steep, then air pressure pushes the water through.'),
   ];
 
+  /** A deadline as the app stores one: noon on that day, where the person is. */
+  const inDays = (days) => { const at = new Date(); at.setDate(at.getDate() + days); at.setHours(12, 0, 0, 0); return at.toISOString(); };
   let store;
   function reset(which) {
     store = {
       lessons: [
         { id: 'a6f1c2d3-0000-4000-8000-000000000001', name: 'Coffee brewing methods', description: null, learning_mode: 'knowledge', cover_style: null },
-        { id: 'a6f1c2d3-0000-4000-8000-000000000002', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf' },
+        { id: 'a6f1c2d3-0000-4000-8000-000000000002', name: 'Coffee origins', description: 'Where beans grow.', learning_mode: 'knowledge', cover_style: 'v1:peach:leaf', deadline: inDays(5) },
         { id: 'a6f1c2d3-0000-4000-8000-000000000003', name: 'Cafe business basics', description: null, learning_mode: 'knowledge', cover_style: 'v1:sky:briefcase' },
         { id: 'a6f1c2d3-0000-4000-8000-000000000004', name: 'Italian at the bar', description: null, learning_mode: 'language', cover_style: null },
         ...['Espresso drinks', 'Latte art', 'Roasting', 'Tea basics'].map((name, i) => ({ id: `a6f1c2d3-0000-4000-8000-00000000001${i}`, name, description: null, learning_mode: 'knowledge', cover_style: null })),
@@ -171,6 +175,10 @@
       { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000002', cover_picture: drawn('02') },
       { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000003', cover_picture: '5f0c2b1e-7d3a-4c8e-9b21-0a6d4e8f1c33.svg' },
       { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000004', cover_picture: drawn('04'), description: null },
+    ];
+    if (which === 'lessons-deadline') return [
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000001', deadline: inDays(16) },
+      { lesson_id: 'a6f1c2d3-0000-4000-8000-000000000002', deadline: null },
     ];
     if (which === 'lessons-many') edits.push(...['0', '1', '2', '3'].map((i) => ({ lesson_id: `a6f1c2d3-0000-4000-8000-00000000001${i}`, cover_picture: drawn(`1${i}`) })));
     return edits;
@@ -349,10 +357,10 @@
       return { lesson: { id: lesson.id, name: lesson.name, cover_style: lesson.cover_style }, card: { ...store.card, content_revision: 'r1', definition: 'Coarse grounds steeped, then pressed with a mesh plunger.' },
         changes: { ...EDIT }, questions: question('French press') };
     }
-    const existing = which !== 'new';
+    const existing = !which.startsWith('new');
     const target = existing
       ? { kind: 'existing', lesson_id: store.lessons[0].id, lesson_name: store.lessons[0].name, learning_mode: 'knowledge' }
-      : { kind: 'new', name: 'Coffee at home', learning_mode: 'knowledge' };
+      : { kind: 'new', name: 'Coffee at home', learning_mode: 'knowledge', ...(which === 'new-deadline' ? { deadline: inDays(20) } : {}) };
     const have = new Set((existing ? store.cards[store.lessons[0].id] : []).map((t) => t.toLowerCase()));
     return { target, cards: drafted.map((c, i) => ({ id: `d${i + 1}`, ...c, already_in_lesson: have.has(c.term.toLowerCase()) })) };
   }
@@ -562,7 +570,7 @@
     $('full').classList.toggle('on', mode === 'fullscreen');
     document.documentElement.dataset.theme = theme();
     $('chat').style.width = `${$('width').value}px`;
-    $('asked').textContent = showing() ? ($('case').value.startsWith('show-lesson') ? 'Show me my brewing lesson with its cards' : $('case').value === 'show-some' ? 'List all my coffee lessons' : 'Show me my lessons') : updatingQuestions() ? 'I edited some cards in the app. Fix their questions' : editingMany() ? ($('case').value === 'cards-edit-language' ? 'Make the examples in my Italian lesson full sentences' : 'Tidy up the cards in my brewing lesson') : moving() ? ($('case').value === 'move-merge' ? 'Merge my espresso lesson into the brewing one' : 'Put the espresso and latte cards into my brewing lesson') : deleting() ? ($('case').value === 'delete-cards' ? 'Remove the cards I already know' : 'Clear out my old coffee lessons') : lessonsCase() ? 'Tidy up my coffee lessons and give them better covers' : editing() ? 'The French press card should mention four minutes' : $('case').value === 'new' ? 'Make me a lesson on brewing coffee at home' : 'Add a few more methods to my coffee lesson';
+    $('asked').textContent = showing() ? ($('case').value.startsWith('show-lesson') ? 'Show me my brewing lesson with its cards' : $('case').value === 'show-some' ? 'List all my coffee lessons' : 'Show me my lessons') : updatingQuestions() ? 'I edited some cards in the app. Fix their questions' : editingMany() ? ($('case').value === 'cards-edit-language' ? 'Make the examples in my Italian lesson full sentences' : 'Tidy up the cards in my brewing lesson') : moving() ? ($('case').value === 'move-merge' ? 'Merge my espresso lesson into the brewing one' : 'Put the espresso and latte cards into my brewing lesson') : deleting() ? ($('case').value === 'delete-cards' ? 'Remove the cards I already know' : 'Clear out my old coffee lessons') : lessonsCase() ? ($('case').value === 'lessons-deadline' ? 'My brewing exam is in 16 days. The origins one has no deadline any more' : 'Tidy up my coffee lessons and give them better covers') : editing() ? 'The French press card should mention four minutes' : $('case').value === 'new-deadline' ? 'Make me a lesson on brewing coffee at home, my barista exam is in three weeks' : $('case').value === 'new' ? 'Make me a lesson on brewing coffee at home' : 'Add a few more methods to my coffee lesson';
     $('entries').replaceChildren();
     // The pages as the servers send them: built by scripts/build-mcp-views.mjs,
     // with the shared parts and the cover symbols set in. Run it after an edit.

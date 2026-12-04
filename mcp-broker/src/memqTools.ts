@@ -123,16 +123,23 @@ const PICTURE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** A picture that was drafted and never saved is cleared from the lesson's folder
  *  by a later draft for that lesson, once it is this old. */
 const UNSAVED_PICTURE_MS = 24 * 60 * 60 * 1000;
+/** A lesson's deadline as the app stores it: the start of the day it is due,
+ *  where the person is (components/DeadlineSheet.tsx). */
+const deadlineDay = z.iso.datetime({ offset: true }).nullable()
+  .describe('The day the lesson is due, as the start of that day with the person’s UTC offset, e.g. 2026-12-20T00:00:00+01:00. Only a date the person gave; never a day that has passed. Null clears it.');
+/** Two deadlines name the same moment, or both are unset. */
+const sameDeadline = (a: string | null | undefined, b: string | null | undefined) => (a ? new Date(a).getTime() : null) === (b ? new Date(b).getTime() : null);
 const lessonEdit = z.object({
   lesson_id: z.uuid(),
   name: z.string().trim().min(1).max(160).optional().describe(LESSON_NAME_RULE),
   description: z.string().trim().max(2000).nullable().optional().describe('One line on what the lesson’s cards teach. Null clears it.'),
+  deadline: deadlineDay.optional(),
   cover_style: coverStyle.optional(),
   cover_file: z.number().int().min(0).max(LESSONS_PER_EDIT - 1).optional().describe('A picture you generated, by its position in files, from 0.'),
   cover_image_url: z.string().trim().max(2000).optional().describe('A public https link to a picture another of your tools made: PNG, JPEG, WebP or SVG.'),
   cover_svg: z.string().max(SVG_MAX_CHARS).optional().describe('A picture you drew as SVG: a square viewBox, simple shapes and gradients, no words, nothing that runs or loads.'),
 }).strict()
-  .refine((v) => atLeastOne(v, ['name', 'description', ...coverFields]), 'Give each lesson at least one change.')
+  .refine((v) => atLeastOne(v, ['name', 'description', 'deadline', ...coverFields]), 'Give each lesson at least one change.')
   .refine((v) => coverFields.filter((key) => v[key] !== undefined).length <= 1, 'Give each lesson at most one new cover: a cover_style, or one picture.');
 const draftLessonEditsInput = z.object({
   files: z.array(openAIFile).max(LESSONS_PER_EDIT).optional()
@@ -143,10 +150,11 @@ const lessonSave = z.object({
   lesson_id: z.uuid(),
   name: z.string().trim().min(1).max(160).optional(),
   description: z.string().trim().max(2000).nullable().optional(),
+  deadline: deadlineDay.optional(),
   cover_style: coverStyle.optional(),
   cover_picture: z.string().regex(PICTURE_NAME).optional().describe('The cover_picture draft_lesson_edits gave for this lesson.'),
 }).strict()
-  .refine((v) => atLeastOne(v, ['name', 'description', 'cover_style', 'cover_picture']), 'Give each lesson at least one change.')
+  .refine((v) => atLeastOne(v, ['name', 'description', 'deadline', 'cover_style', 'cover_picture']), 'Give each lesson at least one change.')
   .refine((v) => v.cover_style === undefined || v.cover_picture === undefined, 'Give each lesson at most one new cover.');
 const card = z.object({
   term: z.string().trim().min(1).max(300)
@@ -267,9 +275,11 @@ const draftCardsInput = z.object({
   name: z.string().trim().min(1).max(160).optional().describe('The new lesson’s name, when lesson_id is omitted. ' + LESSON_NAME_RULE),
   description: optionalText(2000).describe('New lesson only.'),
   learning_mode: z.enum(['knowledge', 'language']).optional().describe('New lesson only; an existing lesson keeps its own. ' + LESSON_KIND_RULE),
+  deadline: deadlineDay.optional().describe('New lesson only: the day it is due, when the person gave one (an exam, a trip), as the start of that day with their UTC offset. The person can set or change it in the view.'),
   cover_style: coverStyle.nullable().optional(),
   cards: cardsWithPractice,
-}).refine((v) => (v.lesson_id === undefined) !== (v.name === undefined), 'Give lesson_id for an existing lesson or name for a new one, and not both.');
+}).refine((v) => (v.lesson_id === undefined) !== (v.name === undefined), 'Give lesson_id for an existing lesson or name for a new one, and not both.')
+  .refine((v) => v.lesson_id === undefined || v.deadline === undefined, 'A deadline goes with a new lesson. For a lesson the person has, use draft_lesson_edits.');
 const cardEditInput = z.object({
   lesson_id: z.uuid(), card_id: z.uuid(),
   term: z.string().trim().min(1).max(300).optional(), definition: z.string().trim().min(1).max(4000).optional(),
@@ -617,8 +627,8 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
     tool({
       name: 'update_lesson',
       title: 'Edit a lesson',
-      description: 'Update only the supplied fields of an owned lesson: its deadline or its kind, or a quick fix the person asked for in so many words. To rename lessons, rewrite their descriptions or give them new covers, use draft_lesson_edits, which shows the person the change first. Null clears an optional description, deadline, or cover style. A cover style replaces a cover picture. Only edit as requested.',
-      input: z.object({ lesson_id: z.uuid(), name: z.string().trim().min(1).max(160).optional(), description: z.string().trim().max(2000).nullable().optional(), learning_mode: z.enum(['knowledge', 'language']).optional(), deadline: z.iso.datetime({ offset: true }).nullable().optional(), cover_style: coverStyle.nullable().optional() }).refine((v) => atLeastOne(v, ['name', 'description', 'learning_mode', 'deadline', 'cover_style']), 'Provide at least one field to update.'),
+      description: 'Update only the supplied fields of an owned lesson: its kind, or a quick fix the person asked for in so many words. To rename lessons, rewrite their descriptions, set or clear their deadlines or give them new covers, use draft_lesson_edits, which shows the person the change first. Null clears an optional description or cover style. A cover style replaces a cover picture. Only edit as requested.',
+      input: z.object({ lesson_id: z.uuid(), name: z.string().trim().min(1).max(160).optional(), description: z.string().trim().max(2000).nullable().optional(), learning_mode: z.enum(['knowledge', 'language']).optional(), cover_style: coverStyle.nullable().optional() }).strict().refine((v) => atLeastOne(v, ['name', 'description', 'learning_mode', 'cover_style']), 'Provide at least one field to update.'),
       annotations: write,
       run: async ({ lesson_id, ...changes }) => {
         const update = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
@@ -763,7 +773,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
       title: 'Draft cards to choose from',
       description: ASK_KIND_FIRST + ' ' + languageRule + existingLessonRule + ' Write cards with their practice questions and show them to the person to choose from. Use this whenever they ask for cards, for a new lesson or one they have. Nothing is saved by this call. Where MemQ’s view is shown, the person ticks the cards they want and saves there: do not list the cards again in your reply. Where it is not, ask which cards to keep, then save those with create_lesson_with_practice or add_cards_with_practice. Every card needs at least one multiple-choice question with a pool of 5–6 concise options and exactly one correct answer, plus one recall question. ' + optionLimitDescription + ' ' + recallLimitDescription + ' Never invent facts the source does not support.',
       input: draftCardsInput, annotations: readOnly, view: 'card-drafts',
-      run: async ({ lesson_id, name, description, learning_mode, cover_style, cards }) => {
+      run: async ({ lesson_id, name, description, learning_mode, deadline, cover_style, cards }) => {
         const lesson = lesson_id ? await ownedLesson(lesson_id) : null;
         // An existing lesson decides its own kind, whatever the cards look like.
         const mode: 'knowledge' | 'language' = lesson ? (lesson.learning_mode === 'language' ? 'language' : 'knowledge') : learning_mode ?? 'knowledge';
@@ -782,7 +792,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
         const repeated = drafts.filter((item) => item.already_in_lesson).map((item) => item.term);
         const target = lesson
           ? { kind: 'existing' as const, lesson_id: lesson.id, lesson_name: lesson.name, learning_mode: mode }
-          : { kind: 'new' as const, name: name as string, ...(description ? { description } : {}), learning_mode: mode, ...(cover_style ? { cover_style } : {}) };
+          : { kind: 'new' as const, name: name as string, ...(description ? { description } : {}), learning_mode: mode, ...(deadline ? { deadline } : {}), ...(cover_style ? { cover_style } : {}) };
         return new Shown({
           shown: true, saved: false, drafted: drafts.length,
           ...(repeated.length ? { already_in_lesson: repeated } : {}),
@@ -882,14 +892,14 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
     tool({
       name: 'draft_lesson_edits',
       title: 'Propose changes to lessons',
-      description: 'Propose new names, descriptions or covers for one or more of the person’s lessons, up to 20 at once, and show them to the person. Read the lessons with list_lessons first, and supply only what changes. For a new cover, draw each lesson a picture of what its cards teach, with whatever you can: your own image generation (pass the images in files), an image another of your tools made (cover_image_url), or an SVG you draw yourself (cover_svg). A cover is shown small and square, so make one simple, bold picture of the lesson’s subject, without words. Use a colour and a symbol (cover_style) only when the person asks for one. Nothing is saved by this call. Where MemQ’s view is shown, the person ticks the lessons to change and saves there: do not list the changes again in your reply. Where it is not, confirm with them, then call update_lessons with the changes this returns.',
+      description: 'Propose new names, descriptions, deadlines or covers for one or more of the person’s lessons, up to 20 at once, and show them to the person. Use it too when they tell you when a lesson is due (an exam, a trip), or that it no longer is. Read the lessons with list_lessons first, and supply only what changes. For a new cover, draw each lesson a picture of what its cards teach, with whatever you can: your own image generation (pass the images in files), an image another of your tools made (cover_image_url), or an SVG you draw yourself (cover_svg). A cover is shown small and square, so make one simple, bold picture of the lesson’s subject, without words. Use a colour and a symbol (cover_style) only when the person asks for one. Nothing is saved by this call. Where MemQ’s view is shown, the person ticks the lessons to change and saves there: do not list the changes again in your reply. Where it is not, confirm with them, then call update_lessons with the changes this returns.',
       input: draftLessonEditsInput,
       // Nothing the person has changes: a picture is put in their private folder
       // only so the view can show it, and is no lesson's cover until they save it.
       annotations: { ...readOnly, openWorldHint: true }, view: 'lesson-edits', fileParams: ['files'],
       run: async ({ files, lessons }) => {
-        type Row = { id: string; name: string; description: string | null; learning_mode: string; cover_style: string | null };
-        const { data, error } = await supabase.from('lessons').select('id, name, description, learning_mode, cover_style').eq('user_id', userId).in('id', lessons.map((item) => item.lesson_id));
+        type Row = { id: string; name: string; description: string | null; learning_mode: string; deadline: string | null; cover_style: string | null };
+        const { data, error } = await supabase.from('lessons').select('id, name, description, learning_mode, deadline, cover_style').eq('user_id', userId).in('id', lessons.map((item) => item.lesson_id));
         if (error) throw new UserFacingToolError('Unable to read the lessons.');
         const found = new Map(((data || []) as Row[]).map((row) => [row.id, row]));
         const missing = lessons.filter((item) => !found.has(item.lesson_id)).map((item) => item.lesson_id);
@@ -902,6 +912,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
           const changes: Record<string, string | null> = {};
           if (edit.name !== undefined && edit.name !== lesson.name) changes.name = edit.name;
           if (edit.description !== undefined && (edit.description || null) !== (lesson.description || null)) changes.description = edit.description || null;
+          if (edit.deadline !== undefined && !sameDeadline(edit.deadline, lesson.deadline)) changes.deadline = edit.deadline;
           if (edit.cover_style !== undefined && edit.cover_style !== lesson.cover_style) changes.cover_style = edit.cover_style;
           if (coverPictureFields.some((key) => edit[key] !== undefined)) {
             try {
@@ -946,8 +957,8 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
           lessons: changed.map((item) => {
             const now = picturePath(item.lesson.cover_style);
             const next = nextPath(item);
-            const { id, name, description, learning_mode, cover_style } = item.lesson;
-            return { id, name, description, learning_mode, cover_style, cover_url: now ? links.get(now) ?? null : null, changes: item.changes, picture_url: next ? links.get(next) ?? null : null };
+            const { id, name, description, learning_mode, deadline, cover_style } = item.lesson;
+            return { id, name, description, learning_mode, deadline, cover_style, cover_url: now ? links.get(now) ?? null : null, changes: item.changes, picture_url: next ? links.get(next) ?? null : null };
           }),
         });
       },
@@ -955,7 +966,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
     tool({
       name: 'update_lessons',
       title: 'Save changes to lessons',
-      description: 'Save new names, descriptions or covers for one or more of the person’s lessons, as drafted with draft_lesson_edits and approved by them. Each lesson is saved or refused on its own. A cover_picture is the one draft_lesson_edits gave for that lesson.',
+      description: 'Save new names, descriptions, deadlines or covers for one or more of the person’s lessons, as drafted with draft_lesson_edits and approved by them. Each lesson is saved or refused on its own. A cover_picture is the one draft_lesson_edits gave for that lesson.',
       input: z.object({ lessons: z.array(lessonSave).min(1).max(LESSONS_PER_EDIT).refine(oneEditPerLesson, 'Name each lesson once.') }).strict(),
       annotations: write, savedIn: 'lesson-edits',
       run: async ({ lessons }) => {
@@ -967,6 +978,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
             const update: Record<string, string | null> = {};
             if (edit.name !== undefined) update.name = edit.name;
             if (edit.description !== undefined) update.description = edit.description || null;
+            if (edit.deadline !== undefined) update.deadline = edit.deadline;
             if (edit.cover_style !== undefined) update.cover_style = edit.cover_style;
             if (edit.cover_picture !== undefined) {
               const folder = `${userId}/${before.id}`;
@@ -974,7 +986,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
               if (listError || !((listing || []) as Array<{ name: string }>).some((file) => file.name === edit.cover_picture)) throw new CoverError('That picture is no longer there. Draft the cover again.');
               update.cover_style = `v2:image:${folder}/${edit.cover_picture}`;
             }
-            const { data, error: saveError } = await supabase.from('lessons').update(update).eq('id', before.id).eq('user_id', userId).select('id, name, description, cover_style').maybeSingle();
+            const { data, error: saveError } = await supabase.from('lessons').update(update).eq('id', before.id).eq('user_id', userId).select('id, name, description, deadline, cover_style').maybeSingle();
             if (saveError || !data) throw new CoverError('Whether this lesson saved is unknown. List the lessons and check it before trying again.');
             // The picture it replaces is no longer anyone's cover.
             const old = picturePath(before.cover_style);
@@ -990,7 +1002,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
     tool({
       name: 'show_lessons',
       title: 'Show lessons',
-      description: `Show the person their lessons, drawn as the app draws them: cover, name, description, how many cards and any deadline. Call this whenever they ask to see, find or list their lessons: all of them (leave lesson_ids out), or only some, such as the ones about a subject (read them with list_lessons first and pass their ids, up to ${LESSONS_SHOWN}). For your own checks before other tools, use list_lessons, which shows nothing. Where MemQ’s view is shown, do not list the lessons again in your reply: say in a sentence what they are looking at, or nothing. In the view the person opens lessons, renames, merges and deletes them, and moves or deletes cards, confirming each there; you are told what they did. What needs you to write comes as a message in the chat, as if typed: a new lesson (ask what it is about if they did not say, then draft_cards), new covers (draft_lesson_edits), cards to add (draft_cards) or edit (draft_card_edit or draft_card_edits), with the lesson_id and card_ids beside it when the host passes them on.`,
+      description: `Show the person their lessons, drawn as the app draws them: cover, name, description, how many cards and any deadline. Call this whenever they ask to see, find or list their lessons: all of them (leave lesson_ids out), or only some, such as the ones about a subject (read them with list_lessons first and pass their ids, up to ${LESSONS_SHOWN}). For your own checks before other tools, use list_lessons, which shows nothing. Where MemQ’s view is shown, do not list the lessons again in your reply: say in a sentence what they are looking at, or nothing. In the view the person opens lessons, edits their names, descriptions and deadlines, merges and deletes them, and moves or deletes cards, confirming each there; you are told what they did. What needs you to write comes as a message in the chat, as if typed: a new lesson (ask what it is about if they did not say, then draft_cards), new covers (draft_lesson_edits), cards to add (draft_cards) or edit (draft_card_edit or draft_card_edits), with the lesson_id and card_ids beside it when the host passes them on.`,
       input: z.object({
         lesson_ids: z.array(z.uuid()).min(1).max(LESSONS_SHOWN).refine(distinct, 'Name each lesson once.').optional()
           .describe('The lessons to show, in this order. Leave out to show all of them, newest first.'),
@@ -1034,7 +1046,7 @@ function allTools(supabase: SupabaseClient, userId: string): MemqTool[] {
     tool({
       name: 'show_lesson',
       title: 'Show a lesson',
-      description: `Show the person one of their lessons with its cards, drawn as the app draws them. Call this when they ask to open or see a lesson, or what is in it. In the view the person renames or deletes the lesson, moves or deletes cards, and goes back to all their lessons, confirming each there; you are told what they did. What needs you to write comes as a message in the chat, as if typed: a new cover (draft_lesson_edits), cards to add (draft_cards), or cards to edit (draft_card_edit for one, draft_card_edits for several, asking what to change if they did not say). The view may tell you the lesson_id and card_ids it means; if not, find the cards by term with list_cards, and ask if two share a term. Where MemQ’s view is shown, do not list the cards again in your reply.`,
+      description: `Show the person one of their lessons with its cards, drawn as the app draws them. Call this when they ask to open or see a lesson, or what is in it. In the view the person edits the lesson’s name, description or deadline, or deletes it, moves or deletes cards, and goes back to all their lessons, confirming each there; you are told what they did. What needs you to write comes as a message in the chat, as if typed: a new cover (draft_lesson_edits), cards to add (draft_cards), or cards to edit (draft_card_edit for one, draft_card_edits for several, asking what to change if they did not say). The view may tell you the lesson_id and card_ids it means; if not, find the cards by term with list_cards, and ask if two share a term. Where MemQ’s view is shown, do not list the cards again in your reply.`,
       input: z.object({ lesson_id: z.uuid() }).strict(),
       annotations: readOnly, view: 'lesson-detail',
       run: async ({ lesson_id }) => {

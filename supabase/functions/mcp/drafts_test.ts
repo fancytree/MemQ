@@ -92,6 +92,15 @@ Deno.test('a draft for a new lesson writes nothing and keeps the cards out of wh
   assert(view.cards.length === 1 && view.cards[0].id === 'd1' && view.cards[0].questions.length === 2 && !view.cards[0].already_in_lesson, JSON.stringify(view.cards));
 });
 
+Deno.test('a new lesson’s draft carries the deadline the person gave; a lesson they have keeps its own', async () => {
+  const fake = backend();
+  const reply = await call(fake.client, 'draft_cards', { name: 'Coffee at home', deadline: '2027-01-15T00:00:00+01:00', cards: [siphon] });
+  assert(!reply.failed && fake.untouched(), reply.text);
+  assert((reply.view as { target: { deadline?: string } }).target.deadline === '2027-01-15T00:00:00+01:00', JSON.stringify(reply.view));
+  const existing = await call(fake.client, 'draft_cards', { lesson_id: lesson, deadline: '2027-01-15T00:00:00+01:00', cards: [siphon] });
+  assert(existing.failed && existing.text.includes('draft_lesson_edits'), existing.text);
+});
+
 Deno.test('a draft for a lesson they have marks what it would repeat, whatever the capitals', async () => {
   const fake = backend();
   const again = { ...siphon, term: 'french PRESS' };
@@ -192,8 +201,8 @@ Deno.test('with views, drafts carry their page and whatever writes is left to th
   const by = new Map(tools.map((tool) => [tool.name, tool]));
   assert(by.get('draft_cards')?._meta?.ui?.resourceUri === viewUri('card-drafts', views['card-drafts'] as string), 'the draft does not name its page');
   assert(by.get('confirm_delete')?._meta?.ui?.resourceUri === viewUri('delete-confirm', views['delete-confirm'] as string), 'the confirmation does not name its page');
-  // Every writer is left to a view, except update_lesson: a lesson's deadline and
-  // kind have no view, and the host asks the person to approve it.
+  // Every writer is left to a view, except update_lesson: a lesson's kind has no
+  // view, and the host asks the person to approve it.
   const noViewYet = new Set(['update_lesson', 'add_practice_questions', 'replace_practice_question', 'delete_practice_question']);
   for (const tool of tools) {
     const writes = tool.annotations?.readOnlyHint !== true;
@@ -255,7 +264,8 @@ Deno.test('the server introduces itself with its own icon, small enough for a ho
 
 Deno.test('the drafts page served is the one in views/, and ready for a host', async () => {
   const source = await Deno.readTextFile(new URL('../_shared/views/card-drafts.html', import.meta.url));
-  assert(memqViews['card-drafts'] === source, 'memqViews.ts is out of date: run node scripts/build-mcp-views.mjs');
+  // Built as written, with its shared parts set in where it says @include.
+  assert(source.split(/^.*@include .*$/m).every((part) => memqViews['card-drafts'].includes(part)), 'memqViews.ts is out of date: run node scripts/build-mcp-views.mjs');
   // Nothing outside the page is fetched: the default policy allows none of it.
   assert(!/<(script|link|img|iframe)[^>]+(src|href)=["']?(https?:)?\/\//i.test(source), 'the page loads something from elsewhere');
   // Card text is set as text: the only markup parsed is the page's own drawings.
