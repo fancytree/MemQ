@@ -51,6 +51,11 @@ const FEATURES = [
     title: 'Longer PDFs',
     body: 'Read up to 200 pages of a document instead of 30, and many more documents a month.',
   },
+  {
+    // The broker's limit for free accounts (memqTools.ts, FREE_SAVES_PER_MONTH).
+    title: 'No limit in Claude or ChatGPT',
+    body: 'Save lessons from your AI as often as you like, instead of 5 times a month.',
+  },
 ];
 
 /** How wide the character stands over the card it is holding. */

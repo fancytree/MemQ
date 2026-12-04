@@ -3,9 +3,10 @@ import { Button } from '@/components/ui/Button';
 import { space, radius } from '@/theme/spacing';
 import { type } from '@/theme/typography';
 /**
- * The three welcome screens, implemented from Figma.
+ * The welcome screens: three implemented from Figma, one drawn in code from their pieces.
  *
  *   Welcome 01 · Capture curiosity   node 29:158
+ *   Ask your AI (drawn in code, not in Figma)
  *   Welcome 02 · Keep what matters   node 29:181
  *   Welcome 03 · Make it stick       node 29:204
  *
@@ -99,6 +100,31 @@ const SCENES: Scene[] = [
     body: 'Don’t lose your next discovery.\nGive it a place to stay.',
     bodyTop: 288,
     skip: true,
+    button: { label: 'Next', shell: colors.limeShell, face: colors.lime, ink: colors.sub },
+    dot: { on: colors.lime, off: colors.chartSoft },
+  },
+  {
+    // Not from the Figma set: drawn in code from its pieces, plus one chat window
+    // in the same hand (w-ai-chat.svg). Connecting Claude or ChatGPT is the other
+    // way lessons get made, so it is said before the screens about keeping them.
+    bg: colors.bg,
+    ink: colors.sub,
+    waves: [
+      { src: require('../assets/onboarding/w1-lilac-wave.svg'), w: 402, h: 524, top: 372 },
+      { src: require('../assets/onboarding/w1-purple-foreground.svg'), w: 402, h: 246.515, top: 629 },
+    ],
+    group: { x: 20, y: 330, w: 362, h: 370 },
+    pieces: [
+      { src: require('../assets/onboarding/w-ai-chat.svg'), w: 252, h: 196, cx: 226, cy: 446, rot: -5 },
+      { src: require('../assets/onboarding/w1-rays.svg'), w: 49.7765, h: 62.7265, cx: 80, cy: 380, rot: -20 },
+      { src: require('../assets/onboarding/w2-card-text.svg'), w: 93.3333, h: 89.3583, cx: 302, cy: 628, rot: 12 },
+      { src: require('../assets/onboarding/w3-mascot.svg'), w: 158.54, h: 165.872, cx: 120, cy: 604 },
+    ],
+    title: 'Ask Claude\nor ChatGPT.',
+    body: 'Make a lesson in the chat.\nIt lands here, ready to practice.',
+    bodyTop: 250,
+    skip: true,
+    // On the purple foreground, as on screen one, so the same lime.
     button: { label: 'Next', shell: colors.limeShell, face: colors.lime, ink: colors.sub },
     dot: { on: colors.lime, off: colors.chartSoft },
   },
