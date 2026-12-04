@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f3ffa6">
+    <meta name="description" content="Use MemQ in Claude and ChatGPT: make lessons in the chat, keep the cards you want, and tidy your lessons.">
+    <title>MemQ in Claude and ChatGPT</title>
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --primary-gradient-start: #4e49fc;
+            --primary-gradient-end: #6b66ff;
+            --secondary-blue: #3B82F6;
+            --text-primary: #111827;
+            --text-secondary: #6B7280;
+            --bg-light: #F9FAFB;
+            --bg-white: #FFFFFF;
+            --border-color: #E5E7EB;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            color: var(--text-primary);
+            line-height: 1.8;
+            background: var(--bg-light);
+        }
+
+        /* Navigation styles are loaded from components/navbar.css */
+
+        /* Main Content */
+        .main-content {
+            margin-top: 80px;
+            padding: 4rem 2rem;
+            max-width: 900px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+
+        .page-header {
+            margin-bottom: 3rem;
+        }
+
+        .page-header h1 {
+            font-size: 3rem;
+            font-weight: 800;
+            margin-bottom: 1rem;
+            background: linear-gradient(135deg, var(--text-primary) 0%, var(--primary-gradient-start) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .page-header .last-updated {
+            color: var(--text-secondary);
+            font-size: 1rem;
+        }
+
+        /* Content */
+        .content {
+            background: var(--bg-white);
+            border-radius: 16px;
+            padding: 3rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+        }
+
+        .content h2 {
+            font-size: 1.8rem;
+            font-weight: 700;
+            margin-top: 2.5rem;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+        }
+
+        .content h2:first-of-type {
+            margin-top: 0;
+        }
+
+        .content h3 {
+            font-size: 1.3rem;
+            font-weight: 600;
+            margin-top: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: var(--text-primary);
+        }
+
+        .content p {
+            margin-bottom: 1rem;
+            color: var(--text-secondary);
+        }
+
+        .content ul, .content ol {
+            margin-left: 2rem;
+            margin-bottom: 1rem;
+            color: var(--text-secondary);
+        }
+
+        .content li {
+            margin-bottom: 0.5rem;
+        }
+
+        .content strong {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .content a {
+            color: var(--primary-gradient-start);
+            text-decoration: none;
+        }
+
+        .content a:hover {
+            text-decoration: underline;
+        }
+
+        .highlight-box {
+            background: var(--bg-light);
+            border-left: 4px solid var(--primary-gradient-start);
+            padding: 1.5rem;
+            margin: 2rem 0;
+            border-radius: 8px;
+        }
+
+        /* Footer styles are loaded from components/footer.css */
+        
+        footer {
+            margin-top: 4rem;
+        }
+
+        @media (max-width: 768px) {
+            .page-header h1 {
+                font-size: 2rem;
+            }
+
+            .content {
+                padding: 2rem 1.5rem;
+            }
+
+        }
+        .content code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; background: #f7f5fa; border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
+    </style>
+    <script src="components/load-components.js?v=2" defer></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="secondary.css?v=6">
+    <link rel="stylesheet" href="glyphs.css?v=1"><link rel="stylesheet" href="components/navbar.css"><link rel="stylesheet" href="components/footer.css">
+</head>
+<body>
+    <!-- Navigation placeholder - will be loaded by load-components.js -->
+    <div id="navbar-placeholder"><nav aria-label="Main navigation"><div class="nav-container"><a href="index.html" class="brand" aria-label="MemQ home">memq<span class="g g-star"></span></a><div class="nav-links"><a href="index.html#why">Why MemQ</a><a href="index.html#how">How it works</a><a href="help-center.html">Support</a></div><a href="https://apps.apple.com/app/id6757248312" class="nav-cta">Get MemQ <i class="g g-ne"></i></a></div></nav></div>
+
+    <!-- Main Content -->
+    <div class="main-content">
+        <div class="page-header">
+            <h1>MemQ in Claude and ChatGPT</h1>
+            <p class="last-updated">Last Updated: December 4, 2026</p>
+        </div>
+
+        <div class="content">
+            <p>Connect MemQ to Claude or ChatGPT and make lessons where you already talk to your AI. It drafts the cards; you keep the ones you want and press Save in MemQ's own view. Nothing is saved before you do.</p>
+
+            <h2>What you can do</h2>
+            <ul>
+                <li><strong>Make a lesson</strong> from a topic, your notes or a file. Each card comes with practice questions.</li>
+                <li><strong>Add cards</strong> to a lesson you already have. Cards the lesson already has are left unticked.</li>
+                <li><strong>Update practice questions</strong> after you change a card.</li>
+                <li><strong>See your lessons</strong> and open one to look through its cards.</li>
+                <li><strong>Tidy them</strong>: rename a lesson, write its description, set its deadline or give it a cover; edit, move or delete cards; merge or delete lessons.</li>
+            </ul>
+            <p>Every change shows up in a view in the chat first, and happens only when you confirm it there.</p>
+
+            <h2>Connect</h2>
+            <h3>Claude</h3>
+            <ol>
+                <li>In Claude, open <strong>Settings › Connectors</strong>, find MemQ and choose <strong>Connect</strong>. If it isn't listed, choose <strong>Add custom connector</strong>, name it MemQ and give it this address: <code>https://memq-mcp.riverstudio.cc/mcp</code></li>
+                <li>MemQ opens. Approve the connection and sign in with your MemQ account. Nothing is shared until you do.</li>
+                <li>Ask for a lesson, or for yours.</li>
+            </ol>
+            <h3>ChatGPT</h3>
+            <ol>
+                <li>In ChatGPT, open <strong>Plugins</strong>, choose <strong>Add</strong>, then <strong>Add custom MCP server</strong>. Name it MemQ, give it the address above, keep OAuth and choose <strong>Create as a plugin</strong>.</li>
+                <li>Approve the connection and sign in with your MemQ account.</li>
+                <li>In a chat, type <strong>@MemQ</strong> and ask.</li>
+            </ol>
+            <p>Views in the chat need ChatGPT Plus or above. On Free and Go, MemQ answers in text.</p>
+            <p>You need a MemQ account first. <a href="https://apps.apple.com/app/id6757248312">Get MemQ for iPhone</a>.</p>
+
+            <h2>Things to ask</h2>
+            <ul>
+                <li>"Make me a MemQ lesson on the 30 most common Spanish verbs."</li>
+                <li>"Turn these lecture notes into a MemQ lesson."</li>
+                <li>"Add five more cards to my Coffee lesson."</li>
+                <li>"Show my MemQ lessons."</li>
+                <li>"My exam is on 20 December. Set that as the deadline for Biology."</li>
+                <li>"Merge my two French lessons."</li>
+            </ul>
+
+            <h2>What MemQ can reach</h2>
+            <p>Your lessons, cards and practice questions, so it can show and change them. It never reaches your study progress, your streak or your account details, and it doesn't read your conversations: it gets only what your AI sends it for the task you asked for.</p>
+
+            <h2>Saves</h2>
+            <p>On the free plan, Claude and ChatGPT can save to MemQ 5 times a month, starting again on the 1st. Each time you press Save counts once, however many cards it saves; a save that fails doesn't count, and looking at your lessons never does. Pro has no limit.</p>
+
+            <h2>Disconnect</h2>
+            <p>In MemQ, open <strong>Settings › Connected apps</strong> and choose <strong>Disconnect</strong>. You can also remove MemQ from Claude's or ChatGPT's settings. Either way, that app can't reach your lessons again until you approve it.</p>
+
+            <h2>If something looks wrong</h2>
+            <ul>
+                <li><strong>A new feature doesn't show up.</strong> Claude remembers what MemQ could do when you connected it. Remove the connector and add it again.</li>
+                <li><strong>Claude asks before a button sends a message.</strong> That is Claude checking with you when a view asks it to write something. Read it and send it if it's what you wanted.</li>
+            </ul>
+
+            <h2>Help</h2>
+            <p>Email <a href="mailto:support@riverstudio.cc">support@riverstudio.cc</a>. See also the <a href="privacy-policy.html">privacy policy</a> and the <a href="help-center.html">help center</a>.</p>
+        </div>
+    </div>
+
+    <!-- Footer placeholder - will be loaded by load-components.js -->
+    <div id="footer-placeholder"><footer id="contact"><div class="footer-container"><div class="footer-section"><a class="footer-brand" href="index.html">memq<span class="g g-star"></span></a><p>A little learning, every day.</p></div><div class="footer-section"><h4>Explore</h4><a href="index.html#why">Why MemQ</a><a href="index.html#how">How it works</a><a href="https://apps.apple.com/app/id6757248312">Download for iPhone</a></div><div class="footer-section"><h4>Support</h4><a href="help-center.html">Help center</a><a href="privacy-policy.html">Privacy policy</a><a href="terms-of-service.html">Terms of service</a></div></div><div class="footer-bottom"><span>© MemQ</span><span>MADE FOR CURIOUS MINDS <i class="g g-star"></i></span></div></footer></div>
+</body>
+</html>
+
